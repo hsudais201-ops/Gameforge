@@ -8,6 +8,16 @@ const scriptEnd = html.indexOf('</script>', scriptStart);
 const gameScript = scriptStart >= 0 && scriptEnd > scriptStart ? html.slice(scriptStart + 8, scriptEnd) : '';
 const projectApi = readFileSync(new URL('../functions/api/projects/index.js', import.meta.url), 'utf8');
 
+
+const itemDefsStart = gameScript.indexOf('var ITEMS={');
+const itemDefsEnd = gameScript.indexOf('\n};', itemDefsStart);
+assert.ok(itemDefsStart >= 0 && itemDefsEnd > itemDefsStart, 'item definitions must remain extractable');
+const TEST_ITEMS = new Function(gameScript.slice(itemDefsStart, itemDefsEnd + 3) + ';return ITEMS;')();
+const toolDefsStart = gameScript.indexOf('var TOOL_MAX=');
+const toolDefsEnd = gameScript.indexOf('\n', toolDefsStart);
+assert.ok(toolDefsStart >= 0 && toolDefsEnd > toolDefsStart, 'tool durability definitions must remain extractable');
+const TEST_TOOL_MAX = new Function(gameScript.slice(toolDefsStart, toolDefsEnd) + ';return TOOL_MAX;')();
+
 function extractGameFunction(name) {
   const start=gameScript.indexOf('function '+name+'(');
   if(start<0)throw new Error('Missing game function: '+name);
@@ -701,7 +711,7 @@ test('loaded and backed-up saves enforce the global 120-piece structure limit', 
   const start = gameScript.indexOf('function validStructureCounts(');
   const end = gameScript.indexOf('function save()', start);
   assert.ok(start >= 0 && end > start, 'shared structure validator must exist');
-  const validator = new Function('SPECIES','HALF','NSLOTS','RESERVE_PARTY_LIMIT','TOTAL_PARTY_LIMIT',gameScript.slice(start, end) + ';return validStructureCounts;')([{id:0}],300,36,20,32);
+  const validator = new Function('SPECIES','HALF','NSLOTS','RESERVE_PARTY_LIMIT','TOTAL_PARTY_LIMIT','ITEMS','TOOL_MAX',gameScript.slice(start, end) + ';return validStructureCounts;')([{id:0}],300,36,20,32,TEST_ITEMS,TEST_TOOL_MAX);
   assert.equal(validator({walls:Array(120).fill({x:0,z:0,t:'wall'}),fires:[],beds:[],chests:[]}), true);
   assert.equal(validator({walls:Array(100).fill({x:0,z:0,t:'wall'}),fires:Array(21).fill({x:0,z:0,t:'fire'})}), false);
   assert.equal(validator({walls:Array(121).fill({x:0,z:0,t:'wall'})}), false);
@@ -1075,8 +1085,8 @@ test('save integrity validation rejects unsafe values and preserves supported le
   const start=gameScript.indexOf('function validStructureCounts(parsed)');
   const end=gameScript.indexOf('function awardXP',start);
   assert.ok(start>=0&&end>start,'save integrity validators must be present');
-  const helpers=new Function('SPECIES','HALF','NSLOTS','RESERVE_PARTY_LIMIT','TOTAL_PARTY_LIMIT',gameScript.slice(start,end)+';return {validStructureCounts,inspectSave,validSave};')(
-    Array.from({length:8},(_,id)=>({id})),300,36,20,32
+  const helpers=new Function('SPECIES','HALF','NSLOTS','RESERVE_PARTY_LIMIT','TOTAL_PARTY_LIMIT','ITEMS','TOOL_MAX',gameScript.slice(start,end)+';return {validStructureCounts,inspectSave,validSave};')(
+    Array.from({length:8},(_,id)=>({id})),300,36,20,32,TEST_ITEMS,TEST_TOOL_MAX
   );
   const validate=helpers.validStructureCounts;
   assert.equal(validate({version:6,mapVersion:2,worldSeed:424242,P:{x:0,z:0,hp:150,food:60},slots:[{id:'wood',n:3}],team:[{sp:0,hp:100}],progress:{level:2,stats:{vitality:1}}}),true);
@@ -1093,6 +1103,15 @@ test('save integrity validation rejects unsafe values and preserves supported le
   assert.equal(validate({team:Array(13).fill({sp:0})}),true,'legacy active rosters are accepted for migration into reserve storage');
   assert.equal(validate({team:Array(33).fill({sp:0})}),false,'legacy roster migration must still reject collections above 32');
   assert.equal(validate({slots:[{id:'wood',n:0}]}),false,'inventory stacks must be positive integers');
+  assert.equal(validate({slots:[{id:'unknown_item',n:1}]}),false,'inventory item IDs must exist in the item catalog');
+  assert.equal(validate({slots:[{id:'wood',n:51}]}),false,'inventory stacks cannot exceed their item stack limit');
+  assert.equal(validate({slots:[{id:'cage',n:2}]}),true,'the legacy cage alias remains migratable to capture balls');
+  assert.equal(validate({benchCells:[{id:'wood',n:1},null,null,null]}),true,'optional version 6 workbench cells remain loadable');
+  assert.equal(validate({benchCells:Array(3).fill(null)}),false,'workbench cells must retain the four-cell layout');
+  assert.equal(validate({benchCells:[{id:'wood',n:51},null,null,null]}),false,'workbench stacks must obey item limits');
+  assert.equal(validate({toolDurability:{axe:80}}),true,'known tool durability within its actual maximum is valid');
+  assert.equal(validate({toolDurability:{axe:81}}),false,'tool durability cannot exceed its tool maximum');
+  assert.equal(validate({toolDurability:{unknown_tool:1}}),false,'unknown tool durability keys must be rejected');
   assert.equal(validate({chests:[{x:0,z:0,slots:[{id:'wood',n:1.5}]}]}),false,'chest stacks must be whole numbers');
   const validRaw=JSON.stringify({version:6,mapVersion:2,worldSeed:424242,P:{x:0,z:0},team:[],reserve:[],walls:[],fires:[],beds:[],chests:[],slots:[]});
   assert.equal(helpers.inspectSave(validRaw).data.version,6);
@@ -1100,6 +1119,48 @@ test('save integrity validation rejects unsafe values and preserves supported le
   assert.equal(helpers.inspectSave('x'.repeat(1048577)).oversized,true);
   assert.equal(helpers.inspectSave(JSON.stringify({version:7,P:{x:0,z:0}})).unsupported,true);
   assert.equal(helpers.validSave(JSON.stringify({version:7,P:{x:0,z:0}})),null);
+});
+
+
+test('inventory transactions stage costs and rewards atomically without mutating source stacks', () => {
+  const source=[{id:'wood',n:10},{id:'stone',n:3},{id:'ball',n:19},null],original=JSON.parse(JSON.stringify(source));
+  const stage=new Function('ITEMS',extractGameFunction('stageInventoryTransaction')+';return stageInventoryTransaction;')(TEST_ITEMS);
+  const result=stage(source,{wood:4,stone:1},[{id:'ball',n:3}],TEST_ITEMS);
+  assert.deepEqual(result,[{id:'wood',n:6},{id:'stone',n:2},{id:'ball',n:20},{id:'ball',n:2}]);
+  assert.deepEqual(source,original,'staging must never mutate the live inventory');
+  assert.equal(stage(source,{wood:11},[{id:'ball',n:1}],TEST_ITEMS),null,'insufficient costs must abort the entire transaction');
+  assert.equal(stage(source,{wood:1.5},[],TEST_ITEMS),null,'fractional costs must be rejected');
+  assert.equal(stage(source,{},[{id:'unknown_item',n:1}],TEST_ITEMS),null,'unknown rewards must be rejected');
+  assert.equal(stage([{id:'wood',n:50}],{wood:1},[{id:'ball',n:1}],TEST_ITEMS),null,'an output that cannot fit must not consume ingredients');
+  assert.equal(stage([{id:'wood',n:51}],{},[{id:'ball',n:1}],TEST_ITEMS),null,'invalid source stacks must abort before mutation');
+});
+
+test('chest transfers stage both sides together and preserve exact quantities on partial capacity', () => {
+  const helpers=new Function('ITEMS',extractGameFunction('stageInventoryTransaction')+extractGameFunction('stageChestTransfer')+';return {stageChestTransfer};')(TEST_ITEMS);
+  const chest=Array.from({length:18},()=>null);chest[0]={id:'wood',n:45};
+  const inventory=[{id:'wood',n:50},null],stored=helpers.stageChestTransfer(inventory,chest,0,0,'store',TEST_ITEMS);
+  assert.equal(stored.moved,5);assert.deepEqual(stored.inventory,[{id:'wood',n:45},null]);assert.equal(stored.chest[0].n,50);
+  assert.equal(inventory[0].n,50);assert.equal(chest[0].n,45);
+  const selected=[{id:'wood',n:50},{id:'wood',n:10}],selectedChest=Array.from({length:18},()=>null);
+  const selectedStore=helpers.stageChestTransfer(selected,selectedChest,1,0,'store',TEST_ITEMS);
+  assert.equal(selectedStore.inventory[0].n,50,'store must debit the selected slot, not another matching stack');
+  assert.equal(selectedStore.inventory[1],null);
+  const partialInventory=[{id:'wood',n:49}],partialChest=Array.from({length:18},()=>null);partialChest[0]={id:'wood',n:8};
+  const taken=helpers.stageChestTransfer(partialInventory,partialChest,0,0,'take',TEST_ITEMS);
+  assert.equal(taken.moved,1);assert.deepEqual(taken.inventory,[{id:'wood',n:50}]);assert.equal(taken.chest[0].n,7);
+  assert.equal(helpers.stageChestTransfer([{id:'wood',n:50}],partialChest,0,0,'take',TEST_ITEMS),null);
+  assert.equal(helpers.stageChestTransfer(inventory,[{id:'stone',n:2}],0,0,'store',TEST_ITEMS),null);
+});
+
+test('workbench contents are persisted as an optional backward-compatible save field', () => {
+  assert.ok(gameScript.includes('benchCells:cloneInventorySlots(benchCells)'));
+  assert.ok(gameScript.includes('benchCells=Array.from({length:4}'));
+  assert.ok(gameScript.includes('if(parsed.benchCells!==undefined'));
+  assert.ok(gameScript.includes('function benchCellClick(i)'));
+});
+
+test('crafting, repair, chest transfers, and placement use all-or-nothing transactions', () => {
+  for(const marker of ['function transactInventory(costs,rewards)','function stageInventoryTransaction(sourceSlots,costs,rewards,itemDefs)','transactInventory(costs,[{id:k,n:output}])','transactInventory(costs,[])','function commitChestTransfer(direction)','Building was rolled back because progress could not be saved.'])assert.ok(gameScript.includes(marker),'missing transaction behavior: '+marker);
 });
 
 test('player progression stops at the validated level cap and cannot create unloadable XP records', () => {
@@ -1127,7 +1188,7 @@ test('save validation rejects malformed or out-of-bounds world records before lo
   const start=gameScript.indexOf('function validStructureCounts(parsed)');
   const end=gameScript.indexOf('function awardXP',start);
   assert.ok(start>=0&&end>start,'save validator must be present');
-  const validate=new Function('SPECIES','HALF','NSLOTS','RESERVE_PARTY_LIMIT','TOTAL_PARTY_LIMIT',gameScript.slice(start,end)+';return validStructureCounts;')([{id:0},{id:1}],300,36,20,32);
+  const validate=new Function('SPECIES','HALF','NSLOTS','RESERVE_PARTY_LIMIT','TOTAL_PARTY_LIMIT','ITEMS','TOOL_MAX',gameScript.slice(start,end)+';return validStructureCounts;')([{id:0},{id:1}],300,36,20,32,TEST_ITEMS,TEST_TOOL_MAX);
   assert.equal(validate({P:{x:0,z:0},team:[{sp:0}],walls:[{x:10,z:10,t:'wall'}]}),true);
   assert.equal(validate({team:[{sp:99}]}),false,'unknown creature species must be rejected');
   assert.equal(validate({team:Array.from({length:33},()=>({sp:0}))}),false,'oversized companion lists must be rejected');
@@ -2194,8 +2255,8 @@ test('persistent quest, achievement, cosmetic, landmark, and exploration records
   const start=gameScript.indexOf('function validStructureCounts(parsed)');
   const end=gameScript.indexOf('function awardXP',start);
   assert.ok(start>=0&&end>start,'save validator must include progression record checks');
-  const helpers=new Function('SPECIES','HALF','NSLOTS','RESERVE_PARTY_LIMIT','TOTAL_PARTY_LIMIT',gameScript.slice(start,end)+';return {validStructureCounts,inspectSave};')(
-    Array.from({length:8},(_,id)=>({id})),300,36,20,32
+  const helpers=new Function('SPECIES','HALF','NSLOTS','RESERVE_PARTY_LIMIT','TOTAL_PARTY_LIMIT','ITEMS','TOOL_MAX',gameScript.slice(start,end)+';return {validStructureCounts,inspectSave};')(
+    Array.from({length:8},(_,id)=>({id})),300,36,20,32,TEST_ITEMS,TEST_TOOL_MAX
   );
   const valid={
     version:6,mapVersion:2,worldSeed:424242,P:{x:0,z:0},

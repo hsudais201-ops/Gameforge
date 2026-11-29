@@ -135,7 +135,8 @@ These foundations are not a claim that the game is finished. The remaining roadm
 - [ ] Add more meaningful food effects, cooking choices, consumable cooldowns, and spoilage only if it improves play.
 - [ ] Add resource respawn rules and prevent farming exploits or permanent resource depletion.
 - [ ] Add inventory filters, search, favorite recipes, transfer shortcuts, and mobile-friendly drag/tap behavior.
-- [ ] Ensure all crafting, durability, and storage actions are transactional and safe against partial failures.
+- [x] Make recipe crafting, tool repair, manual workbench changes, chest transfers, and structure placement all-or-nothing; roll back in-memory changes when a save write fails.
+- [x] Validate persisted backpack, chest, and workbench stacks against known item definitions and stack limits; keep four manual workbench cells in an optional backward-compatible version 6 field.
 - [ ] Balance survival drain and damage across difficulty settings.
 
 **Exit gate:** Players can understand how to gather, craft, equip, repair, store, and progress without unexplained resource bottlenecks.

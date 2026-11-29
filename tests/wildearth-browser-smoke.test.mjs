@@ -13,7 +13,7 @@ const htmlPath = join(root, 'wildearth3d.html');
 const threeBundle = join(dirname(require.resolve('three')), 'three.min.js');
 const threeCdn = 'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js';
 
-test('browser gameplay smoke: create, save, return, reload, and resume a world', {
+test('browser gameplay smoke: create, craft, persist workbench, save, return, reload, and resume a world', {
   timeout: 180_000
 }, async () => {
   const html = await readFile(htmlPath);
@@ -79,7 +79,7 @@ test('browser gameplay smoke: create, save, return, reload, and resume a world',
       contentType: 'application/javascript'
     }));
 
-    const url = 'http://127.0.0.1:' + address.port + '/wildearth3d.html';
+    const url = 'http://127.0.0.1:' + address.port + '/wildearth3d.html#craft';
     await page.goto(url, { waitUntil: 'domcontentloaded' });
     await page.locator('#mainMenu').waitFor({ state: 'visible' });
     await page.waitForFunction(() =>
@@ -130,6 +130,28 @@ test('browser gameplay smoke: create, save, return, reload, and resume a world',
 
     await page.locator('#playSelected').click();
     await page.locator('#mainMenu').waitFor({ state: 'hidden' });
+
+    await page.locator('#bBag').click();
+    await page.locator('#bag').waitFor({ state: 'visible' });
+    await page.locator('[data-bag-tab="crafting"]').click();
+    await page.locator('#bagHotbar [data-slot="0"]').click();
+    await page.locator('#benchGrid [data-benchcell="0"]').click();
+    await page.locator('#craftList [data-craft="ball"]').click();
+    await page.locator('#craftAmount').fill('2');
+    await page.locator('#craftSelected').click();
+    const craftedState = await page.evaluate(id => {
+      const save = JSON.parse(localStorage.getItem('mfwilds3d_world_' + id));
+      const count = itemId => (save.slots || []).reduce((total, item) => total + (item && item.id === itemId ? item.n : 0), 0);
+      return {save, wood: count('wood'), stone: count('stone'), fiber: count('fiber'), balls: count('ball')};
+    }, worldId);
+    assert.deepEqual(craftedState.save.benchCells?.[0], {id:'wood',n:1}, 'manual workbench materials must save immediately');
+    assert.equal(craftedState.wood, 42, 'crafting must deduct the exact wood cost after the workbench reservation');
+    assert.equal(craftedState.stone, 38, 'crafting must deduct the exact stone cost');
+    assert.equal(craftedState.fiber, 30, 'crafting must deduct the exact fiber cost');
+    assert.equal(craftedState.balls, 9, 'crafting must add the exact output quantity');
+    assert.equal(craftedState.save.craftedCount, 4, 'crafted output items must advance progression exactly once');
+    await page.locator('#bagClose').click();
+    await assertHealthy('inventory crafting and workbench persistence');
 
     await page.locator('#settingsBtn').click();
     await page.locator('#settingsPanel').waitFor({ state: 'visible' });
@@ -215,6 +237,7 @@ test('browser gameplay smoke: create, save, return, reload, and resume a world',
       return raw ? JSON.parse(raw) : null;
     }, worldId);
     assert.equal(baseline?.version, 6, 'new world must use the supported save version');
+    assert.deepEqual(baseline?.benchCells?.[0], {id:'wood',n:1}, 'manual workbench contents must remain in the version 6 save');
     assert.equal(baseline?.worldSeed, 424242, 'save must retain the selected world seed');
     assert.ok(Number.isFinite(baseline?.P?.x) && Number.isFinite(baseline?.P?.z), 'save must contain finite player coordinates');
 
@@ -224,6 +247,7 @@ test('browser gameplay smoke: create, save, return, reload, and resume a world',
     );
     const saved = await page.evaluate(id => JSON.parse(localStorage.getItem('mfwilds3d_world_' + id)), worldId);
     assert.equal(saved?.version, 6, 'manual save must keep the supported save version');
+    assert.deepEqual(saved?.benchCells?.[0], {id:'wood',n:1}, 'manual save must preserve the workbench contents');
     assert.equal(saved?.worldSeed, 424242, 'manual save must retain the selected world seed');
     assert.ok(Number.isFinite(saved?.P?.x) && Number.isFinite(saved?.P?.z), 'manual save must contain finite player coordinates');
 
@@ -254,6 +278,7 @@ test('browser gameplay smoke: create, save, return, reload, and resume a world',
 
     const reloaded = await page.evaluate(id => JSON.parse(localStorage.getItem('mfwilds3d_world_' + id)), worldId);
     assert.equal(reloaded?.version, 6);
+    assert.deepEqual(reloaded?.benchCells?.[0], {id:'wood',n:1}, 'backup recovery must restore the manual workbench contents');
     assert.equal(reloaded?.worldSeed, 424242);
     assert.deepEqual(reloaded.questCompletedIds || [], saved.questCompletedIds || [], 'an unknown quest ID must be rejected and the validated backup restored');
     assert.ok(Math.abs(reloaded.P.x - saved.P.x) < 1, 'player X position must survive return and reload');

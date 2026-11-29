@@ -2568,25 +2568,114 @@ var slots=[];for(var si0=0;si0<NSLOTS;si0++)slots.push(null);
 var equippedArmor=null,benchCells=[null,null,null,null],benchResult=null;
 var TOOL_MAX={axe:80,pick:90,copperpick:140,ironpick:220,coppersword:110,ironsword:180,heraldblade:320,frostblade:360,emberblade:350},toolDurability={};
 function countOf(id){var n=0;for(var i=0;i<NSLOTS;i++){if(slots[i]&&slots[i].id===id)n+=slots[i].n}if(equippedArmor===id)n++;return n}
-function canAdd(id,n){
-  var room=0,max=ITEMS[id].max;
-  for(var i=0;i<NSLOTS;i++){if(!slots[i])room+=max;else if(slots[i].id===id)room+=max-slots[i].n}
-  return room>=n;
+function stageInventoryTransaction(sourceSlots,costs,rewards,itemDefs){
+  if(!Array.isArray(sourceSlots)||sourceSlots.length<1||sourceSlots.length>36||!costs||typeof costs!=='object'||Array.isArray(costs)||!Array.isArray(rewards)||rewards.length>64)return null;
+  function hasItem(id){return typeof id==='string'&&Object.prototype.hasOwnProperty.call(itemDefs,id)&&itemDefs[id]&&Number.isInteger(itemDefs[id].max)&&itemDefs[id].max>0;}
+  var staged=[];
+  for(var i=0;i<sourceSlots.length;i++){
+    var item=sourceSlots[i];if(item===null){staged.push(null);continue;}
+    if(!item||typeof item!=='object'||Array.isArray(item)||!hasItem(item.id)||!Number.isInteger(item.n)||item.n<1||item.n>itemDefs[item.id].max)return null;
+    staged.push({id:item.id,n:item.n});
+  }
+  var costIds=Object.keys(costs);if(costIds.length>64)return null;
+  for(var ci=0;ci<costIds.length;ci++){
+    var costId=costIds[ci],cost=costs[costId];
+    if(!hasItem(costId)||!Number.isInteger(cost)||cost<1||cost>1000000)return null;
+    var available=0;for(var si=0;si<staged.length;si++)if(staged[si]&&staged[si].id===costId)available+=staged[si].n;
+    if(available<cost)return null;
+    var remaining=cost;
+    for(si=staged.length-1;si>=0&&remaining>0;si--)if(staged[si]&&staged[si].id===costId){
+      var used=Math.min(remaining,staged[si].n);staged[si].n-=used;remaining-=used;if(staged[si].n===0)staged[si]=null;
+    }
+    if(remaining!==0)return null;
+  }
+  for(var ri=0;ri<rewards.length;ri++){
+    var reward=rewards[ri];
+    if(!reward||typeof reward!=='object'||Array.isArray(reward)||!hasItem(reward.id)||!Number.isInteger(reward.n)||reward.n<1||reward.n>1000000)return null;
+    var left=reward.n,max=itemDefs[reward.id].max;
+    for(var si2=0;si2<staged.length&&left>0;si2++)if(staged[si2]&&staged[si2].id===reward.id&&staged[si2].n<max){
+      var merged=Math.min(left,max-staged[si2].n);staged[si2].n+=merged;left-=merged;
+    }
+    for(si2=0;si2<staged.length&&left>0;si2++)if(staged[si2]===null){
+      var stack=Math.min(left,max);staged[si2]={id:reward.id,n:stack};left-=stack;
+    }
+    if(left!==0)return null;
+  }
+  return staged;
 }
+function stageChestTransfer(inventorySlots,chestSlots,inventoryIndex,chestIndex,direction,itemDefs){
+  if(!Array.isArray(inventorySlots)||!Array.isArray(chestSlots)||chestSlots.length>18||!Number.isInteger(inventoryIndex)||inventoryIndex<0||inventoryIndex>=inventorySlots.length||!Number.isInteger(chestIndex)||chestIndex<0||chestIndex>=18||(direction!=='store'&&direction!=='take'))return null;
+  var stagedInventory=stageInventoryTransaction(inventorySlots,{},[],itemDefs);if(!stagedInventory)return null;
+  var stagedChest=Array.from({length:18},function(_,i){
+    var item=chestSlots[i];if(item===undefined||item===null)return null;
+    if(!item||typeof item!=='object'||Array.isArray(item)||typeof item.id!=='string'||!Object.prototype.hasOwnProperty.call(itemDefs,item.id)||!Number.isInteger(item.n)||item.n<1||item.n>itemDefs[item.id].max)return false;
+    return {id:item.id,n:item.n};
+  });
+  if(stagedChest.some(function(item){return item===false;}))return null;
+  if(direction==='store'){
+    var source=stagedInventory[inventoryIndex],stored=stagedChest[chestIndex];
+    if(!source||(stored&&stored.id!==source.id))return null;
+    var room=itemDefs[source.id].max-(stored?stored.n:0),moved=Math.min(source.n,room);if(moved<=0)return null;
+    var nextInventory=stagedInventory.map(function(item){return item?{id:item.id,n:item.n}:null;});
+    nextInventory[inventoryIndex].n-=moved;if(nextInventory[inventoryIndex].n<=0)nextInventory[inventoryIndex]=null;
+    stagedChest[chestIndex]=stored?{id:stored.id,n:stored.n+moved}:{id:source.id,n:moved};
+    return {inventory:nextInventory,chest:stagedChest,moved:moved};
+  }
+  var chestItem=stagedChest[chestIndex];if(!chestItem)return null;
+  var capacity=0,maxStack=itemDefs[chestItem.id].max;
+  for(var ii=0;ii<stagedInventory.length;ii++){var invItem=stagedInventory[ii];if(invItem===null)capacity+=maxStack;else if(invItem.id===chestItem.id)capacity+=maxStack-invItem.n;}
+  var take=Math.min(chestItem.n,capacity);if(take<=0)return null;
+  var next=stageInventoryTransaction(inventorySlots,{},[{id:chestItem.id,n:take}],itemDefs);if(!next)return null;
+  stagedChest[chestIndex]=chestItem.n>take?{id:chestItem.id,n:chestItem.n-take}:null;
+  return {inventory:next,chest:stagedChest,moved:take};
+}
+function cloneInventorySlots(source){return Array.isArray(source)?source.map(function(item){return item?{id:item.id,n:item.n}:null;}):[];}
+function restoreInventorySlots(target,source){
+  if(!Array.isArray(target)||!Array.isArray(source))return false;
+  target.length=source.length;for(var i=0;i<source.length;i++)target[i]=source[i]?{id:source[i].id,n:source[i].n}:null;
+  return true;
+}
+function inventoryRoom(id){
+  if(!Object.prototype.hasOwnProperty.call(ITEMS,id))return 0;
+  var room=0,max=ITEMS[id].max;
+  for(var i=0;i<slots.length;i++){
+    var item=slots[i];
+    if(item===null)room+=max;
+    else if(!item||!Object.prototype.hasOwnProperty.call(ITEMS,item.id)||!Number.isInteger(item.n)||item.n<1||item.n>ITEMS[item.id].max)return 0;
+    else if(item.id===id)room+=max-item.n;
+  }
+  return room;
+}
+function transactInventory(costs,rewards){
+  var staged=stageInventoryTransaction(slots,costs,rewards,ITEMS);if(!staged)return false;
+  return restoreInventorySlots(slots,staged);
+}
+function canAdd(id,n){return stageInventoryTransaction(slots,{},[{id:id,n:n}],ITEMS)!==null;}
 function addItem(id,n){
+  if(!Object.prototype.hasOwnProperty.call(ITEMS,id)||!Number.isInteger(n)||n<1||n>1000000)return n;
   var max=ITEMS[id].max,i,t;
-  for(i=0;i<NSLOTS&&n>0;i++){if(slots[i]&&slots[i].id===id&&slots[i].n<max){t=Math.min(n,max-slots[i].n);slots[i].n+=t;n-=t}}
-  for(i=0;i<NSLOTS&&n>0;i++){if(!slots[i]){t=Math.min(n,max);slots[i]={id:id,n:t};n-=t}}
+  for(i=0;i<NSLOTS&&n>0;i++)if(slots[i]&&slots[i].id===id&&Number.isInteger(slots[i].n)&&slots[i].n>=1&&slots[i].n<max){t=Math.min(n,max-slots[i].n);slots[i].n+=t;n-=t;}
+  for(i=0;i<NSLOTS&&n>0;i++)if(slots[i]===null){t=Math.min(n,max);slots[i]={id:id,n:t};n-=t;}
   return n;
 }
-function takeItem(id,n){
-  for(var i=NSLOTS-1;i>=0&&n>0;i--){
-    if(slots[i]&&slots[i].id===id){var t=Math.min(n,slots[i].n);slots[i].n-=t;n-=t;if(slots[i].n<=0)slots[i]=null}
-  }
-}
+function takeItem(id,n){var costs={};costs[id]=n;return transactInventory(costs,[]);}
 function toolDurabilityNow(id){if(!TOOL_MAX[id])return 0;if(!isFinite(toolDurability[id]))toolDurability[id]=TOOL_MAX[id];return clamp(toolDurability[id],0,TOOL_MAX[id]);}
 function wearTool(id,amount){if(!TOOL_MAX[id]||countOf(id)<=0)return;var left=toolDurabilityNow(id)-amount;toolDurability[id]=Math.max(0,left);if(left<=0){for(var i=0;i<NSLOTS;i++)if(slots[i]&&slots[i].id===id)slots[i]=null;delete toolDurability[id];say(ITEMS[id].n+' broke. Repair or craft another one.',4);playSfx('warning');}renderInv(true);}
-function repairSelectedTool(){var index=moveFrom>=0?moveFrom:hotSel,item=slots[index];if(!item||!TOOL_MAX[item.id]){say('Select a tool or weapon to repair.',2);return;}var id=item.id,max=TOOL_MAX[id],current=toolDurabilityNow(id);if(current>=max){say('This tool is already in perfect condition.',2);return;}var material=id==='ironpick'||id==='ironsword'||id==='heraldblade'||id==='frostblade'||id==='emberblade'?'ironbar':(id==='copperpick'||id==='coppersword'?'copperbar':'stone'),woodCost=2,matCost=1;if(countOf('wood')<woodCost||countOf(material)<matCost){say('Repair needs '+woodCost+' Wood and 1 '+ITEMS[material].n+'.',3);return;}takeItem('wood',woodCost);takeItem(material,matCost);toolDurability[id]=max;renderInv(true);save();say(ITEMS[id].n+' repaired to 100%.',3);}
+function repairSelectedTool(){
+  var index=moveFrom>=0?moveFrom:hotSel,item=slots[index];
+  if(!item||!TOOL_MAX[item.id]){say('Select a tool or weapon to repair.',2);return false;}
+  var id=item.id,max=TOOL_MAX[id],current=toolDurabilityNow(id);
+  if(current>=max){say('This tool is already in perfect condition.',2);return false;}
+  var material=id==='ironpick'||id==='ironsword'||id==='heraldblade'||id==='frostblade'||id==='emberblade'?'ironbar':(id==='copperpick'||id==='coppersword'?'copperbar':'stone');
+  var costs={wood:2};costs[material]=1;var beforeSlots=cloneInventorySlots(slots),beforeDurability=toolDurability[id];
+  if(!transactInventory(costs,[])){say('Repair needs 2 Wood and 1 '+ITEMS[material].n+'.',3);return false;}
+  toolDurability[id]=max;
+  if(!save()){
+    restoreInventorySlots(slots,beforeSlots);if(beforeDurability===undefined)delete toolDurability[id];else toolDurability[id]=beforeDurability;
+    renderInv(true);say('Repair was rolled back because progress could not be saved. Check device storage.',4);return false;
+  }
+  renderInv(true);say(ITEMS[id].n+' repaired to 100%.',3);return true;
+}
 function gain(id,n,x,y,z,color){
   var left=addItem(id,n),got=n-left;
   if(got>0)pop(x,y,z,'+'+got+' '+ITEMS[id].n.toLowerCase(),color);
@@ -2738,7 +2827,7 @@ function healPartyCompanion(storage,index){
   if(companionHealth(member)>=100){say(SPECIES[member.sp].n+' is already at full health.',2);return;}
   var item=countOf('strongsalve')>0?'strongsalve':(countOf('salve')>0?'salve':null);
   if(!item){say('Craft a Healing Salve or Greater Healing Salve to recover companions.',3);return;}
-  takeItem(item,1);var restored=restoreCompanionHealth(member,item==='strongsalve'?75:40);gainCompanionBond(member,3);
+  if(!takeItem(item,1))return;var restored=restoreCompanionHealth(member,item==='strongsalve'?75:40);gainCompanionBond(member,3);
   playSfx('creature');pop(P.x,P.y+2.1,P.z,SPECIES[member.sp].n+' +'+Math.round(restored)+' HP','#b9e6a7');
   say(SPECIES[member.sp].n+' recovered '+Math.round(restored)+' health.',3);renderInv(true);save();
 }
@@ -2830,8 +2919,43 @@ $('bagSort').addEventListener('click',sortStorageInventory);
 function splitSelectedStack(){if(moveFrom<0||!slots[moveFrom]||slots[moveFrom].n<2)return;var src=slots[moveFrom],target=-1;for(var i=0;i<NSLOTS;i++)if(!slots[i]){target=i;break;}if(target<0){say('No empty slot available for the split stack.');return;}var half=Math.floor(src.n/2);src.n-=half;slots[target]={id:src.id,n:half};moveFrom=-1;renderInv(true);say('Stack split into '+src.n+' and '+half+'.');}
 function equipSelectedArmor(){if(moveFrom<0||!slots[moveFrom])return;var id=slots[moveFrom].id;if(id!=='ironarmor'&&id!=='copperarmor'&&id!=='wraithguard'&&id!=='frostarmor'&&id!=='emberarmor')return;var prev=equippedArmor;slots[moveFrom]=null;moveFrom=-1;if(prev===id){equippedArmor=null;addItem(id,1);renderInv(true);say('Armor unequipped.');return;}equippedArmor=id;if(prev&&!addItem(prev,1)){equippedArmor=prev;addItem(id,1);say('No room to swap armor.');return;}renderInv(true);say(({wraithguard:'Wraithguard',frostarmor:'Frostguard',emberarmor:'Emberplate',ironarmor:'Iron',copperarmor:'Copper'})[id]+' armor equipped.');}
 function renderBench(){var h='',counts={},i;for(i=0;i<4;i++){var c=benchCells[i];h+='<button type="button" data-benchcell="'+i+'">'+(c?(ICON[c.id]||ICON.stone)+'<small>'+c.n+'</small>':'+')+'</button>';if(c)counts[c.id]=(counts[c.id]||0)+c.n;}$('benchGrid').innerHTML=h;benchResult=null;for(var key in RECIPES){var req=RECIPES[key],match=true,keys=Object.keys(req);if(keys.length>4)continue;for(i=0;i<keys.length;i++)if((counts[keys[i]]||0)!==req[keys[i]])match=false;for(var have in counts)if(!req[have])match=false;if(match){benchResult=key;break;}}var out=$('benchOutput');out.disabled=!benchResult;out.innerHTML=benchResult?(ICON[benchResult]||'✦'):'◇';$('benchHint').textContent=benchResult?'Ready: '+NAMES[benchResult]+' ×'+(OUT[benchResult]||1)+'. Tap the result to craft.':'Select an item, then tap a grid cell to add one unit. Tap a filled cell to return it.';}
-function benchCellClick(i){var c=benchCells[i];if(moveFrom>=0&&slots[moveFrom]){var src=slots[moveFrom];if(c&&c.id!==src.id){say('This crafting cell already holds another item.');return;}if(benchCells.some(function(v,j){return j!==i&&v&&v.id!==src.id;})){say('The grid can contain up to four different item types.');return;}if(c&&c.n>=ITEMS[src.id].max){say('That crafting cell is full.');return;}src.n--;if(c)c.n++;else benchCells[i]={id:src.id,n:1};if(src.n<=0)slots[moveFrom]=null;moveFrom=-1;renderInv(true);return;}if(c){if(!canAdd(c.id,c.n)){say('Not enough backpack space to return materials.');return;}addItem(c.id,c.n);benchCells[i]=null;renderInv(true);return;}say('Select an item stack first.');}
-function craftFromBench(){if(!benchResult)return;var key=benchResult,n=OUT[key]||1;if(!canAdd(key,n)){say('Your backpack is full.');return;}addItem(key,n);craftedCount++;awardXP(8,'craft');checkAchievements();benchCells=[null,null,null,null];renderInv(true);say('Crafted '+NAMES[key]+'.');}
+function benchCellClick(i){
+  if(!Number.isInteger(i)||i<0||i>=4)return false;
+  var beforeSlots=cloneInventorySlots(slots),beforeCells=cloneInventorySlots(benchCells),c=benchCells[i];
+  if(moveFrom>=0&&slots[moveFrom]){
+    var src=slots[moveFrom];
+    if(!Object.prototype.hasOwnProperty.call(ITEMS,src.id)||!Number.isInteger(src.n)||src.n<1||src.n>ITEMS[src.id].max){say('Select a valid item stack first.');return false;}
+    if(c&&c.id!==src.id){say('This crafting cell already holds another item.');return false;}
+    if(benchCells.some(function(v,j){return j!==i&&v&&v.id!==src.id;})){say('The grid can contain up to four different item types.');return false;}
+    if(c&&c.n>=ITEMS[src.id].max){say('That crafting cell is full.');return false;}
+    src.n--;if(src.n<=0)slots[moveFrom]=null;if(c)c.n++;else benchCells[i]={id:src.id,n:1};moveFrom=-1;
+  }else if(c){
+    if(!transactInventory({},[{id:c.id,n:c.n}])){say('Not enough backpack space to return materials.');return false;}
+    benchCells[i]=null;moveFrom=-1;
+  }else{say('Select an item stack first.');return false;}
+  renderInv(true);renderBench();
+  if(!save()){
+    restoreInventorySlots(slots,beforeSlots);restoreInventorySlots(benchCells,beforeCells);moveFrom=-1;
+    renderInv(true);renderBench();say('Workbench change was rolled back because progress could not be saved.',4);return false;
+  }
+  return true;
+}
+function craftFromBench(){
+  if(!benchResult||!Object.prototype.hasOwnProperty.call(RECIPES,benchResult))return false;
+  var key=benchResult,n=OUT[key]||1,recipe=RECIPES[key],counts={};
+  for(var ci=0;ci<benchCells.length;ci++)if(benchCells[ci])counts[benchCells[ci].id]=(counts[benchCells[ci].id]||0)+benchCells[ci].n;
+  for(var required in recipe)if(counts[required]!==recipe[required]){say('The work grid no longer matches this recipe.');renderBench();return false;}
+  for(var supplied in counts)if(recipe[supplied]!==counts[supplied]){say('The work grid no longer matches this recipe.');renderBench();return false;}
+  var beforeSlots=cloneInventorySlots(slots),beforeCells=cloneInventorySlots(benchCells),beforeCrafted=craftedCount;
+  var beforeLevel=P.level,beforeXp=P.xp,beforeStatPoints=P.statPoints;
+  if(!transactInventory({},[{id:key,n:n}])){say('Your backpack is full. Clear space before crafting.');return false;}
+  benchCells=[null,null,null,null];benchResult=null;craftedCount=Math.min(10000000,craftedCount+n);awardXP(8,'craft');
+  if(!save()){
+    restoreInventorySlots(slots,beforeSlots);benchCells=beforeCells;craftedCount=beforeCrafted;P.level=beforeLevel;P.xp=beforeXp;P.statPoints=beforeStatPoints;
+    renderInv(true);renderBench();say('Crafting was rolled back because progress could not be saved. Check device storage.',4);return false;
+  }
+  checkAchievements();renderInv(true);renderBench();say('Crafted '+NAMES[key]+'.');return true;
+}
 function toggleBag(){bagOpen=!bagOpen;moveFrom=-1;$('bag').hidden=!bagOpen;renderInv(true)}
 var autosaveElapsed=0;
 var clock=0,nights=0,inNight=false,dayF=1,nightF=0,spawnT=0,wildT=0,eatCool=0,winShown=false,wraithsDefeated=0,craftedCount=0,achievementIds=[];
@@ -3068,7 +3192,12 @@ function validStructureCounts(parsed){
   if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))return false;
   function numberIn(value,min,max,integer){return typeof value==='number'&&isFinite(value)&&value>=min&&value<=max&&(!integer||Math.floor(value)===value);}
   function plainObject(value){return !!value&&typeof value==='object'&&!Array.isArray(value);}
-  function validStack(item){return item===null||(plainObject(item)&&typeof item.id==='string'&&item.id.length>0&&item.id.length<=48&&numberIn(item.n,1,1000000,true));}
+  function validStack(item){
+    if(item===null)return true;
+    if(!plainObject(item)||typeof item.id!=='string'||item.id.length<1||item.id.length>48)return false;
+    var id=item.id==='cage'?'ball':item.id;
+    return Object.prototype.hasOwnProperty.call(ITEMS,id)&&numberIn(item.n,1,ITEMS[id].max,true);
+  }
   function validIdList(value,allowed){
     if(!Array.isArray(value)||value.length>allowed.length)return false;
     var seen=Object.create(null);
@@ -3091,6 +3220,7 @@ function validStructureCounts(parsed){
     if(parsed.P.oxygen!==undefined&&!numberIn(parsed.P.oxygen,0,100,false))return false;
   }
   if(parsed.slots!==undefined&&(!Array.isArray(parsed.slots)||parsed.slots.length>NSLOTS||!parsed.slots.every(validStack)))return false;
+  if(parsed.benchCells!==undefined&&(!Array.isArray(parsed.benchCells)||parsed.benchCells.length!==4||!parsed.benchCells.every(validStack)))return false;
   var keys=['walls','fires','beds','chests'],total=0;
   for(var i=0;i<keys.length;i++){
     var value=parsed[keys[i]];
@@ -3147,7 +3277,7 @@ function validStructureCounts(parsed){
   if(parsed.equippedArmor!==undefined&&parsed.equippedArmor!==null&&['ironarmor','copperarmor','wraithguard','frostarmor','emberarmor'].indexOf(parsed.equippedArmor)<0)return false;
   if(parsed.toolDurability!==undefined){
     if(!plainObject(parsed.toolDurability)||Object.keys(parsed.toolDurability).length>32)return false;
-    for(var tool in parsed.toolDurability)if(!numberIn(parsed.toolDurability[tool],0,10000,false))return false;
+    for(var tool in parsed.toolDurability)if(!Object.prototype.hasOwnProperty.call(TOOL_MAX,tool)||!numberIn(parsed.toolDurability[tool],0,TOOL_MAX[tool],false))return false;
   }
   var achievementIdsAllowed=['first_friend','pack_leader','first_dawn','three_nights','wraith_hunter','wraith_slayer','maker','builder','naturalist','night_owl','wraith_legend','master_builder','wanderer','pathfinder','world_roamer'];
   var cosmeticUnlockIdsAllowed=['aurora_hair','wraith_violet','pathfinder_gold'];
@@ -3191,7 +3321,7 @@ function save(){
   var snapshot;
   try{
     snapshot=JSON.stringify({
-      version:6,mapVersion:2,worldSeed:worldSeed,progress:{level:P.level,xp:P.xp,statPoints:P.statPoints,stats:P.stats,caught:catchIndex,discoveredSpecies:discoveredSpecies},bossDefeated:bossDefeated,rareEventClaimed:rareEventClaimed,toolDurability:toolDurability,P:{x:P.x,z:P.z,hp:P.hp,food:P.food,stamina:P.stamina,wetness:P.wetness,oxygen:P.oxygen},slots:slots,hot:hotSel,equippedArmor:equippedArmor,
+      version:6,mapVersion:2,worldSeed:worldSeed,progress:{level:P.level,xp:P.xp,statPoints:P.statPoints,stats:P.stats,caught:catchIndex,discoveredSpecies:discoveredSpecies},bossDefeated:bossDefeated,rareEventClaimed:rareEventClaimed,toolDurability:toolDurability,P:{x:P.x,z:P.z,hp:P.hp,food:P.food,stamina:P.stamina,wetness:P.wetness,oxygen:P.oxygen},slots:slots,benchCells:cloneInventorySlots(benchCells),hot:hotSel,equippedArmor:equippedArmor,
       team:team.map(function(t){return {sp:t.sp,hp:companionHealth(t),bondXp:normalizeCompanionBondXp(t.bondXp),workJob:normalizeCompanionWorkJob(t.workJob)}}),reserve:reserveTeam.map(function(t){return {sp:t.sp,hp:companionHealth(t),bondXp:normalizeCompanionBondXp(t.bondXp),workJob:normalizeCompanionWorkJob(t.workJob)}}),
       walls:walls.map(function(w){return {x:w.x,z:w.z,t:w.t,open:!!w.open}}),
       fires:fires.map(function(f){return {x:f.x,z:f.z,t:f.t}}),
@@ -3243,6 +3373,7 @@ function load(){
       hotSel=clamp(d.hot|0,0,HOT-1);
       equippedArmor=(['ironarmor','copperarmor','wraithguard','frostarmor','emberarmor'].indexOf(d.equippedArmor)>=0)?d.equippedArmor:null;
     }else if(d.inv){for(var k in d.inv){var kk=k==='cage'?'ball':k;if(ITEMS[kk]&&d.inv[k]>0)addItem(kk,d.inv[k])}}
+    benchCells=Array.from({length:4},function(_,i){var item=Array.isArray(d.benchCells)?d.benchCells[i]:null;if(!item)return null;var id=item.id==='cage'?'ball':item.id;return ITEMS[id]?{id:id,n:Math.min(ITEMS[id].max,item.n)}:null;});
     var savedParty=normalizePartyStorage(d.team,d.reserve,SPECIES.length);
     team.length=0;reserveTeam.length=0;
     savedParty.active.forEach(function(t){team.push(makeActiveCompanion(t,team.length));});
@@ -3250,7 +3381,7 @@ function load(){
     (d.walls||[]).forEach(function(w){var kind=w.t==='stone'?'stonewall':(w.t==='floor'?'floor':(w.t==='door'||w.t==='gate'||w.t==='roof'||w.t==='workbench'||w.t==='cookpot'?w.t:'wall'));addStructure(kind,w.x,w.z);if(w.open&&(kind==='door'||kind==='gate')){walls[walls.length-1].open=true;walls[walls.length-1].g.rotation.y=Math.PI/2;}});
     (d.fires||[]).forEach(function(f){addStructure(f.t==='torch'?'torch':'fire',f.x,f.z)});
     (d.beds||[]).forEach(function(b){addStructure('bed',b.x,b.z)});
-    (d.chests||[]).forEach(function(c){addStructure('chest',c.x,c.z);var chest=chests[chests.length-1];if(Array.isArray(c.slots))chest.slots=c.slots.slice(0,18).map(function(it){return it&&ITEMS[it.id]&&typeof it.n==='number'&&Math.floor(it.n)>0?{id:it.id,n:Math.min(ITEMS[it.id].max,Math.floor(it.n))}:null});});
+    (d.chests||[]).forEach(function(c){addStructure('chest',c.x,c.z);var chest=chests[chests.length-1];if(Array.isArray(c.slots))chest.slots=Array.from({length:18},function(_,i){var it=c.slots[i],id=it&&it.id==='cage'?'ball':(it&&it.id);return it&&ITEMS[id]&&Number.isInteger(it.n)&&it.n>0?{id:id,n:Math.min(ITEMS[id].max,it.n)}:null;});});
     clock=isFinite(d.clock)?Math.max(0,d.clock):0;nights=isFinite(d.nights)?Math.max(0,d.nights):0;wraithsDefeated=isFinite(d.wraithsDefeated)?Math.max(0,Math.floor(d.wraithsDefeated)):0;craftedCount=isFinite(d.craftedCount)?Math.max(0,Math.floor(d.craftedCount)):0;achievementIds=Array.isArray(d.achievementIds)?d.achievementIds.filter(function(a){return ['first_friend','pack_leader','first_dawn','three_nights','wraith_hunter','wraith_slayer','maker','builder','naturalist','night_owl','wraith_legend','master_builder','wanderer','pathfinder','world_roamer'].indexOf(a)>=0}):[];questCompletedIds=Array.isArray(d.questCompletedIds)?d.questCompletedIds.filter(function(a){return ['first_companion','first_shelter','first_craft','first_night','long_walk','wraith_bane','team_builder','wild_collector','discover_three'].indexOf(a)>=0}):[];questAbandonedIds=Array.isArray(d.questAbandonedIds)?d.questAbandonedIds.filter(function(a){return ['first_companion','first_shelter','first_craft','first_night','long_walk','wraith_bane','team_builder','wild_collector','discover_three'].indexOf(a)>=0}):[];discoveredLandmarks=Array.isArray(d.discoveredLandmarks)?d.discoveredLandmarks.filter(function(a){return ['base_camp','whispering_grove','stonefall_ridge','moonwater_pool','old_watch','sunspire_castle'].indexOf(a)>=0}):[];exploredCells=Array.isArray(d.exploredCells)?d.exploredCells.filter(function(a){return typeof a==='number'&&a>=0&&a<3600}):[];if(d.mapVersion!==2&&Array.isArray(d.exploredCells)&&d.exploredCells.every(function(a){return a<900;})){exploredCells=d.exploredCells.map(function(oldCell){var ox=oldCell%30,oz=Math.floor(oldCell/30),wx=-150+ox*10+5,wz=-150+oz*10+5;return mapCellFor(wx,wz);});}
     if(recovered)setTimeout(function(){say('Recovered your world from its backup save.',5)},500);
     return true;
@@ -3816,7 +3947,18 @@ var OUT={ball:2,great:1,treat:2,axe:1,pick:1,copperbar:1,ironbar:1,tinbar:1,gold
 var NAMES={ball:'Capture Ball',great:'Great Ball',treat:'Creature Treat',wraithEssence:'Wraith Essence',shadowFang:'Shadow Fang',bruteHeart:'Brute Heart',heraldSigil:'Herald Sigil',frostShard:'Frost Shard',emberCore:'Ember Core',axe:'Stone Axe',pick:'Stone Pickaxe',salve:'Healing Salve',strongsalve:'Greater Healing Salve',berrypie:'Berry Pie',heartymeal:'Hearty Meal',jam:'Berry Jam',torch:'Torch',wall:'Wall block',stonewall:'Stone wall',floor:'Wood floor',fire:'Campfire',bed:'Bedroll',chest:'Storage Chest',door:'Wood Door',gate:'Wood Gate',roof:'Wood Roof',workbench:'Workbench',cookpot:'Cooking Pot',copperbar:'Copper Ingot',ironbar:'Iron Ingot',crystalcore:'Lumen Core',copperpick:'Copper Pickaxe',ironpick:'Iron Pickaxe',tinbar:'Tin Ingot',goldbar:'Gold Ingot',coppersword:'Copper Sword',ironsword:'Iron Sword',copperarmor:'Copper Armor',ironarmor:'Iron Armor',heraldblade:'Nightfall Blade',wraithguard:'Wraithguard Armor',frostblade:'Frostfang Blade',emberblade:'Emberbrand Blade',frostarmor:'Frostguard Armor',emberarmor:'Emberplate Armor',tonic:'Vitality Tonic'};
 var CATS=[['Capture',['ball','great','treat']],['Tools',['axe','pick','copperpick','ironpick','coppersword','ironsword','heraldblade','frostblade','emberblade']],['Armor',['copperarmor','ironarmor','wraithguard','frostarmor','emberarmor']],['Metallurgy',['copperbar','ironbar','tinbar','goldbar','crystalcore']],['Survival',['salve','strongsalve','tonic','jam','berrypie','heartymeal','torch']],['Relics',['wraithEssence','shadowFang','bruteHeart','heraldSigil','frostShard','emberCore']],['Building',['wall','stonewall','floor','door','gate','roof','workbench','cookpot','fire','bed','chest']]];
 var selectedRecipe=null;
-function updateRecipePanel(){var k=selectedRecipe,a=Math.max(1,Math.min(99,parseInt($('craftAmount').value,10)||1));$('craftAmount').value=a;if(!k||!RECIPES[k]||typeof RECIPES[k]!=='object'){$('craftSelected').disabled=true;$('craftTotal').textContent='This item is a loot material, not a craftable recipe.';$('recipeSelected').textContent='Select a recipe';$('recipeIngredients').textContent='';return;}var r=RECIPES[k],lines=[],ok=true;for(var id in r){var need=r[id]*a,have=countOf(id);lines.push((ITEMS[id]?ITEMS[id].n:id)+': '+have+' / '+need);if(have<need)ok=false;}$('recipeSelected').textContent=NAMES[k]+' ×'+((OUT[k]||1)*a);$('recipeIngredients').innerHTML=lines.join('<br>');var unique=['axe','pick','copperpick','ironpick','coppersword','ironsword','heraldblade','frostblade','emberblade','copperarmor','ironarmor','wraithguard','frostarmor','emberarmor'].indexOf(k)>=0;if(unique&&(countOf(k)>0||a>1))ok=false;if(!canAdd(k,(OUT[k]||1)*a))ok=false;$('craftTotal').textContent=ok?'Ready to craft.':'Insufficient ingredients, space, or item already owned.';$('craftSelected').disabled=!ok;var bs=$('craftList').querySelectorAll('[data-craft]');for(var j=0;j<bs.length;j++)bs[j].classList.toggle('selected',bs[j].getAttribute('data-craft')===k);}
+function updateRecipePanel(){
+  var k=selectedRecipe,a=Math.max(1,Math.min(99,parseInt($('craftAmount').value,10)||1));$('craftAmount').value=a;
+  if(!k||!Object.prototype.hasOwnProperty.call(RECIPES,k)||!RECIPES[k]||typeof RECIPES[k]!=='object'){$('craftSelected').disabled=true;$('craftTotal').textContent='This item is a loot material, not a craftable recipe.';$('recipeSelected').textContent='Select a recipe';$('recipeIngredients').textContent='';return;}
+  var r=RECIPES[k],lines=[],costs={},validRecipe=true;
+  Object.keys(r).forEach(function(id){var need=r[id]*a,have=countOf(id);lines.push((ITEMS[id]?ITEMS[id].n:id)+': '+have+' / '+need);if(!Object.prototype.hasOwnProperty.call(ITEMS,id)||!Number.isInteger(r[id])||r[id]<1||!Number.isSafeInteger(need))validRecipe=false;costs[id]=need;});
+  $('recipeSelected').textContent=NAMES[k]+' ×'+((OUT[k]||1)*a);$('recipeIngredients').innerHTML=lines.join('<br>');
+  var unique=['axe','pick','copperpick','ironpick','coppersword','ironsword','heraldblade','frostblade','emberblade','copperarmor','ironarmor','wraithguard','frostarmor','emberarmor'].indexOf(k)>=0;
+  if(unique&&(countOf(k)>0||a>1))validRecipe=false;
+  var ready=validRecipe&&stageInventoryTransaction(slots,costs,[{id:k,n:(OUT[k]||1)*a}],ITEMS)!==null;
+  $('craftTotal').textContent=ready?'Ready to craft.':'Insufficient ingredients, space, or item already owned.';$('craftSelected').disabled=!ready;
+  var bs=$('craftList').querySelectorAll('[data-craft]');for(var j=0;j<bs.length;j++)bs[j].classList.toggle('selected',bs[j].getAttribute('data-craft')===k);
+}
 function buildCraftUI(){
   var h='';
   CATS.forEach(function(c){
@@ -3830,6 +3972,7 @@ function buildCraftUI(){
   $('craftList').innerHTML=h;if(!selectedRecipe||!RECIPES[selectedRecipe])selectedRecipe=Object.keys(RECIPES)[0]||null;updateRecipePanel();
 }
 buildCraftUI();
+renderBench();
 function applyRecipeFilters(){
   var query=$('craftSearch').value.trim().toLowerCase(),category=$('craftCategoryFilter').value;
   var buttons=$('craftList').querySelectorAll('[data-craft]');
@@ -3842,27 +3985,35 @@ $('craftCategoryFilter').addEventListener('change',applyRecipeFilters);
 function rateNow(sp,id,creature){var r0=catchRate(sp,id),trustBonus=creature?clamp(creature.trust||0,0,1)*0.18:0;return r0>=1?1:Math.min(0.95,r0+(P.lure?0.2:0)+trustBonus)}
 function feedCreature(c,item){
   if(!c||c.held)return false;
-  var preferred=CREATURE_DIET[c.sp]||'berry';
+  var preferred=CREATURE_DIET[c.sp]||'berry',foodItem=ITEMS[item];
+  if(!foodItem||countOf(item)<1)return false;
   if(item!=='treat'&&item!==preferred){say(SPECIES[c.sp].n+' prefers '+ITEMS[preferred].n.toLowerCase()+'.');return true;}
   if(c.hunger<8&&c.trust>0.9&&!c.downed){say(SPECIES[c.sp].n+' is full and already trusts you.');return true;}
-  var wasDowned=!!c.downed;
-  takeItem(item,1);c.hunger=Math.max(0,(c.hunger||0)-48);c.trust=clamp((c.trust||0)+(item==='treat'?0.28:0.2),0,1);c.flee=Math.max(0,(c.flee||0)-1.5);c.alertT=0;
+  var wasDowned=!!c.downed;if(!takeItem(item,1))return false;
+  c.hunger=Math.max(0,(c.hunger||0)-48);c.trust=clamp((c.trust||0)+(item==='treat'?0.28:0.2),0,1);c.flee=Math.max(0,(c.flee||0)-1.5);c.alertT=0;
   if(wasDowned){c.recoverT=Math.max(0,(Number(c.recoverT)||0)-5);if(c.recoverT<=0){recoverWildCreature(c,0.55);say(SPECIES[c.sp].n+' woke after your care and is recovering.');}}
   playSfx('creature');pop(c.x,c.y+2,c.z,'Trust '+Math.round(c.trust*100)+'%','#b9e6a7');say(SPECIES[c.sp].n+' enjoyed the food. Trust is '+Math.round(c.trust*100)+'%.');renderInv(true);return true;
 }
 function craft(k,amount){
-  var qty=Math.max(1,Math.min(99,parseInt(amount,10)||1)),output=(OUT[k]||1)*qty;
-  if(['axe','pick','copperpick','ironpick','coppersword','ironsword','heraldblade','frostblade','emberblade','copperarmor','ironarmor','wraithguard','frostarmor','emberarmor'].indexOf(k)>=0&&qty>1){say('Equipment can only be crafted one at a time.');return}
-  var r=RECIPES[k],i;
-  if((['axe','pick','copperpick','ironpick','coppersword','ironsword','heraldblade','frostblade','emberblade','copperarmor','ironarmor','wraithguard','frostarmor','emberarmor'].indexOf(k)>=0)&&countOf(k)>0){say('You already have a '+NAMES[k]+'. It works while it is in your bag.');return}
-  for(i in r){if(countOf(i)<r[i]*qty){say('Not enough materials for '+NAMES[k]+'.');return}}
-  for(i in r)takeItem(i,r[i]*qty);
-  if(!canAdd(k,output)){for(i in r)addItem(i,r[i]);say('Your bag is full.');renderInv(true);return}
-  addItem(k,output);awardXP(Math.min(50,qty*8),'craft');pop(P.x,P.y+2.6,P.z,'+'+output+' '+NAMES[k],'#9be3b8');
+  if(!Object.prototype.hasOwnProperty.call(RECIPES,k)||!RECIPES[k]||typeof RECIPES[k]!=='object'){say('This item has no crafting recipe.');return false;}
+  var qty=Math.max(1,Math.min(99,parseInt(amount,10)||1)),output=(OUT[k]||1)*qty,r=RECIPES[k],costs={};
+  var unique=['axe','pick','copperpick','ironpick','coppersword','ironsword','heraldblade','frostblade','emberblade','copperarmor','ironarmor','wraithguard','frostarmor','emberarmor'].indexOf(k)>=0;
+  if(unique&&qty>1){say('Equipment can only be crafted one at a time.');return false;}
+  if(unique&&countOf(k)>0){say('You already have a '+NAMES[k]+'. It works while it is in your bag.');return false;}
+  var recipeIds=Object.keys(r);
+  for(var ri=0;ri<recipeIds.length;ri++){var id=recipeIds[ri],need=r[id]*qty;if(!Object.prototype.hasOwnProperty.call(ITEMS,id)||!Number.isInteger(r[id])||r[id]<1||!Number.isSafeInteger(need)){say('This recipe is not valid.');return false;}costs[id]=need;}
+  var beforeSlots=cloneInventorySlots(slots),beforeCrafted=craftedCount,beforeLevel=P.level,beforeXp=P.xp,beforeStatPoints=P.statPoints;
+  if(!transactInventory(costs,[{id:k,n:output}])){say('Not enough materials or backpack space for '+NAMES[k]+'.');return false;}
+  craftedCount=Math.min(10000000,craftedCount+output);awardXP(Math.min(50,qty*8),'craft');
+  if(!save()){
+    restoreInventorySlots(slots,beforeSlots);craftedCount=beforeCrafted;P.level=beforeLevel;P.xp=beforeXp;P.statPoints=beforeStatPoints;
+    renderInv(true);say('Crafting was rolled back because progress could not be saved. Check device storage.',4);return false;
+  }
+  checkAchievements();pop(P.x,P.y+2.6,P.z,'+'+output+' '+NAMES[k],'#9be3b8');
   if(['axe','pick','copperpick','ironpick'].indexOf(k)>=0)say(NAMES[k]+' ready. Mining power improves automatically while it is in your bag.');
   else if(k==='coppersword'||k==='ironsword'||k==='heraldblade')say(NAMES[k]+' ready. Your attacks against night creatures are stronger while carried.');
-  else if(k==='copperarmor'||k==='ironarmor'||k==='wraithguard')say(NAMES[k]+' equipped automatically from your bag. Incoming night-creature damage is reduced.');
-  renderInv(true);
+  else if(k==='copperarmor'||k==='ironarmor'||k==='wraithguard')say(NAMES[k]+' ready. Incoming night-creature damage is reduced.');
+  renderInv(true);return true;
 }
 function placePos(id){
   var tx=P.x+Math.sin(P.face)*5,tz=P.z+Math.cos(P.face)*5;
@@ -3897,35 +4048,35 @@ function doUse(){
     var hungryWild=nearestOf(wild,P.x,P.z,4,function(o){return !o.held&&o.hunger>8;});
     if(hungryWild&&feedCreature(hungryWild,'berry'))return;
     if(P.food>=95){say('You are not hungry.');return}
-    takeItem('berry',1);P.food=Math.min(100,P.food+25);pop(P.x,P.y+2.6,P.z,'Ate a berry','#f19ab0');renderInv(true);
+    if(!takeItem('berry',1))return;P.food=Math.min(100,P.food+25);pop(P.x,P.y+2.6,P.z,'Ate a berry','#f19ab0');renderInv(true);
   }
   else if(id==='jam'){
     if(P.food>=90){say('You are not hungry.');return}
-    takeItem('jam',1);P.food=Math.min(100,P.food+60);pop(P.x,P.y+2.6,P.z,'Ate berry jam','#e8465f');renderInv(true);
+    if(!takeItem('jam',1))return;P.food=Math.min(100,P.food+60);pop(P.x,P.y+2.6,P.z,'Ate berry jam','#e8465f');renderInv(true);
   }
   else if(id==='tonic'){
     if(P.hp>=(P.maxHp||100)&&P.food>=90){say('You do not need a tonic right now.');return}
-    takeItem('tonic',1);P.hp=Math.min(P.maxHp||100,P.hp+55);P.food=Math.min(100,P.food+18);pop(P.x,P.y+2.6,P.z,'Vitality restored','#8cf0d2');burst(P.x,P.y+1.2,P.z,0x69d8bb,16);renderInv(true);
+    if(!takeItem('tonic',1))return;P.hp=Math.min(P.maxHp||100,P.hp+55);P.food=Math.min(100,P.food+18);pop(P.x,P.y+2.6,P.z,'Vitality restored','#8cf0d2');burst(P.x,P.y+1.2,P.z,0x69d8bb,16);renderInv(true);
   }
   else if(id==='salve'){
     if(P.hp>=(P.maxHp||100)-5){say('You are not hurt.');return}
-    takeItem('salve',1);P.hp=Math.min(P.maxHp||100,P.hp+40);pop(P.x,P.y+2.6,P.z,'+40 health','#9be3b8');burst(P.x,P.y+1.2,P.z,0x7bc47f,10);renderInv(true);
+    if(!takeItem('salve',1))return;P.hp=Math.min(P.maxHp||100,P.hp+40);pop(P.x,P.y+2.6,P.z,'+40 health','#9be3b8');burst(P.x,P.y+1.2,P.z,0x7bc47f,10);renderInv(true);
   }
   else if(id==='strongsalve'){
     if(P.hp>=(P.maxHp||100)-5){say('You are not hurt.');return}
-    takeItem('strongsalve',1);P.hp=Math.min(P.maxHp||100,P.hp+75);pop(P.x,P.y+2.6,P.z,'+75 health','#8cf0d2');burst(P.x,P.y+1.2,P.z,0x58c9a8,16);renderInv(true);
+    if(!takeItem('strongsalve',1))return;P.hp=Math.min(P.maxHp||100,P.hp+75);pop(P.x,P.y+2.6,P.z,'+75 health','#8cf0d2');burst(P.x,P.y+1.2,P.z,0x58c9a8,16);renderInv(true);
   }
   else if(id==='berrypie'){
     if(P.food>=95){say('You are not hungry.');return}
-    takeItem('berrypie',1);P.food=Math.min(100,P.food+70);pop(P.x,P.y+2.6,P.z,'Berry Pie · +70 food','#f19ab0');renderInv(true);
+    if(!takeItem('berrypie',1))return;P.food=Math.min(100,P.food+70);pop(P.x,P.y+2.6,P.z,'Berry Pie · +70 food','#f19ab0');renderInv(true);
   }
   else if(id==='heartymeal'){
     if(P.food>=95&&P.hp>=(P.maxHp||100)-5){say('You are already well fed and healthy.');return}
-    takeItem('heartymeal',1);P.food=Math.min(100,P.food+48);P.hp=Math.min(P.maxHp||100,P.hp+22);pop(P.x,P.y+2.6,P.z,'Hearty Meal · restored','#9be3b8');burst(P.x,P.y+1.2,P.z,0x9bcf78,12);renderInv(true);
+    if(!takeItem('heartymeal',1))return;P.food=Math.min(100,P.food+48);P.hp=Math.min(P.maxHp||100,P.hp+22);pop(P.x,P.y+2.6,P.z,'Hearty Meal · restored','#9be3b8');burst(P.x,P.y+1.2,P.z,0x9bcf78,12);renderInv(true);
   }
   else if(id==='treat'){
     if(P.lure){say('A treat scent is already active.');return}
-    takeItem('treat',1);P.lure=true;pop(P.x,P.y+2.6,P.z,'Treat scent: next throw +20%','#ffd36a');renderInv(true);
+    if(!takeItem('treat',1))return;P.lure=true;pop(P.x,P.y+2.6,P.z,'Treat scent: next throw +20%','#ffd36a');renderInv(true);
   }
   else if(id==='ball'||id==='great')doCatch();
   else if(id==='copperarmor'||id==='ironarmor'){moveFrom=hotSel;equipSelectedArmor();}
@@ -3936,38 +4087,29 @@ function renderChestPanel(){
   if(!activeChest)return;
   $('chestTitle').textContent='STORAGE CHEST · '+Math.round(Math.hypot(activeChest.x-P.x,activeChest.z-P.z))+' m';
   var html='';
-  for(var i=0;i<activeChest.slots.length;i++){
-    var item=activeChest.slots[i],label=item?ITEMS[item.id].n:'Empty';
-    html+='<button type="button" class="chestSlot'+(i===selectedChestSlot?' selected':'')+'" data-chest-slot="'+i+'" aria-label="Slot '+(i+1)+': '+label+'">'+(item?(ICON[item.id]||ICON.stone)+'<small>'+label+' ×'+item.n+'</small>':'<small>Empty</small>')+'</button>';
-  }
-  $('chestGrid').innerHTML=html;
-  var inv=slots[hotSel],stored=activeChest.slots[selectedChestSlot];
-  var storeRoom=inv?(!stored||stored.id===inv.id?ITEMS[inv.id].max-(stored?stored.n:0):0):0;
-  $('chestStore').disabled=!inv||storeRoom<=0;
-  $('chestTake').disabled=!stored||!canAdd(stored.id,1);
+  for(var i=0;i<activeChest.slots.length;i++){var item=activeChest.slots[i],label=item&&ITEMS[item.id]?ITEMS[item.id].n:'Empty';html+='<button type="button" class="chestSlot'+(i===selectedChestSlot?' selected':'')+'" data-chest-slot="'+i+'" aria-label="Slot '+(i+1)+': '+label+'">'+(item&&ITEMS[item.id]?(ICON[item.id]||ICON.stone)+'<small>'+label+' ×'+item.n+'</small>':'<small>Empty</small>')+'</button>';}
+  $('chestGrid').innerHTML=html;var inv=slots[hotSel],stored=activeChest.slots[selectedChestSlot];
+  var storeRoom=inv&&ITEMS[inv.id]?(!stored||stored.id===inv.id?ITEMS[inv.id].max-(stored?stored.n:0):0):0;
+  $('chestStore').disabled=!inv||storeRoom<=0;$('chestTake').disabled=!stored||inventoryRoom(stored.id)<=0;
 }
-function openChest(chest){activeChest=chest;selectedChestSlot=0;for(var i=0;i<chest.slots.length;i++)if(chest.slots[i]){selectedChestSlot=i;break;}$('chestStatus').textContent='';$('chestPanel').hidden=false;renderChestPanel();}
+function openChest(chest){if(!chest)return;chest.slots=Array.from({length:18},function(_,i){var item=chest.slots&&chest.slots[i];return item?{id:item.id,n:item.n}:null;});activeChest=chest;selectedChestSlot=0;for(var i=0;i<chest.slots.length;i++)if(chest.slots[i]){selectedChestSlot=i;break;}$('chestStatus').textContent='';$('chestPanel').hidden=false;renderChestPanel();}
 function closeChest(){activeChest=null;$('chestPanel').hidden=true;}
 $('sleepAction').addEventListener('click',function(){var bed=nearestOf(beds,P.x,P.z,4.8);if(bed)sleepAtBed(bed);});
 $('chestClose').addEventListener('click',closeChest);
 $('chestPanel').addEventListener('click',function(e){if(e.target===$('chestPanel'))closeChest();});
 $('chestGrid').addEventListener('click',function(e){var b=e.target.closest('[data-chest-slot]');if(!b||!activeChest)return;selectedChestSlot=clamp(parseInt(b.getAttribute('data-chest-slot'),10)||0,0,17);renderChestPanel();});
-$('chestStore').addEventListener('click',function(){
-  if(!activeChest)return;var inv=slots[hotSel];if(!inv)return;
-  var stored=activeChest.slots[selectedChestSlot];if(stored&&stored.id!==inv.id){$('chestStatus').textContent='Choose an empty slot or a matching item stack.';return;}
-  var room=ITEMS[inv.id].max-(stored?stored.n:0),moved=Math.min(inv.n,room);if(moved<=0)return;
-  if(stored)stored.n+=moved;else activeChest.slots[selectedChestSlot]={id:inv.id,n:moved};
-  inv.n-=moved;if(inv.n<=0)slots[hotSel]=null;
-  $('chestStatus').textContent='Stored '+moved+' '+ITEMS[activeChest.slots[selectedChestSlot].id].n+'.';
-  renderInv(true);renderChestPanel();save();
-});
-$('chestTake').addEventListener('click',function(){
-  if(!activeChest)return;var stored=activeChest.slots[selectedChestSlot];if(!stored)return;
-  var left=addItem(stored.id,stored.n),moved=stored.n-left;if(moved<=0){$('chestStatus').textContent='Your inventory is full.';return;}
-  stored.n=left;if(left<=0)activeChest.slots[selectedChestSlot]=null;
-  $('chestStatus').textContent='Moved '+moved+' items to your backpack.';
-  renderInv(true);renderChestPanel();save();
-});
+function commitChestTransfer(direction){
+  if(!activeChest)return false;
+  var result=stageChestTransfer(slots,activeChest.slots,hotSel,selectedChestSlot,direction,ITEMS);
+  if(!result){$('chestStatus').textContent=direction==='store'?'Choose an empty or matching chest slot with available space.':'Your backpack has no room for this stack.';return false;}
+  var beforeSlots=cloneInventorySlots(slots),beforeChest=cloneInventorySlots(activeChest.slots);
+  var itemId=direction==='store'?beforeSlots[hotSel].id:beforeChest[selectedChestSlot].id;
+  restoreInventorySlots(slots,result.inventory);activeChest.slots=cloneInventorySlots(result.chest);renderInv(true);renderChestPanel();
+  if(!save()){restoreInventorySlots(slots,beforeSlots);activeChest.slots=beforeChest;renderInv(true);renderChestPanel();$('chestStatus').textContent='Storage write failed. Transfer rolled back.';return false;}
+  $('chestStatus').textContent=(direction==='store'?'Stored ':'Moved ')+result.moved+' '+ITEMS[itemId].n+(direction==='store'?'.':' to your backpack.');return true;
+}
+$('chestStore').addEventListener('click',function(){commitChestTransfer('store');});
+$('chestTake').addEventListener('click',function(){commitChestTransfer('take');});
 function safeRespawnPoint(ax,az){
   var radii=[2.6,3.4,4.2],steps=12;
   for(var ri=0;ri<radii.length;ri++){
@@ -3993,25 +4135,35 @@ function safeRespawnPoint(ax,az){
 function bedHasSafeExit(x,z){return !!safeRespawnPoint(x,z);}
 function doPlace(id){
   var p=placePos(id),i;
-  if(heightAt(p.x,p.z)<WATER+0.3){say('You cannot build in the water.');return}
-  if(walls.length+fires.length+beds.length+chests.length>=120){say('Base structure limit reached (120 pieces). Dismantle or upgrade your base before building more.');return}
-  if(id==='roof'&&!walls.some(function(w){return Math.hypot(w.x-p.x,w.z-p.z)<=3.2&&(w.t==='wall'||w.t==='stone'||w.t==='door'||w.t==='gate')})){say('A roof needs a supporting wall, door, or gate nearby.');return}
+  if(!Object.prototype.hasOwnProperty.call(ITEMS,id)||countOf(id)<1){say('You no longer have this building item.');return false;}
+  if(heightAt(p.x,p.z)<WATER+0.3){say('You cannot build in the water.');return false;}
+  if(walls.length+fires.length+beds.length+chests.length>=120){say('Base structure limit reached (120 pieces). Dismantle or upgrade your base before building more.');return false;}
+  if(id==='roof'&&!walls.some(function(w){return Math.hypot(w.x-p.x,w.z-p.z)<=3.2&&(w.t==='wall'||w.t==='stone'||w.t==='door'||w.t==='gate')})){say('A roof needs a supporting wall, door, or gate nearby.');return false;}
   if(GRID[id]){
-    for(i=0;i<walls.length;i++){if(walls[i].x===p.x&&walls[i].z===p.z&&(walls[i].t===id||((walls[i].t==='floor')===(id==='floor')&&id!=='roof'))){say('A block is already there.');return}}
-    if(id!=='floor'&&Math.max(Math.abs(p.x-P.x),Math.abs(p.z-P.z))<2.4){say('Step back, you are in the way.');return}
+    for(i=0;i<walls.length;i++)if(walls[i].x===p.x&&walls[i].z===p.z&&(walls[i].t===id||((walls[i].t==='floor')===(id==='floor')&&id!=='roof'))){say('A block is already there.');return false;}
+    if(id!=='floor'&&Math.max(Math.abs(p.x-P.x),Math.abs(p.z-P.z))<2.4){say('Step back, you are in the way.');return false;}
   }else if(id==='fire'||id==='torch'){
-    var mind=id==='torch'?2:3;
-    for(i=0;i<fires.length;i++){if(Math.hypot(fires[i].x-p.x,fires[i].z-p.z)<mind){say('Too close to another fire or torch.');return}}
+    var mind=id==='torch'?2:3;for(i=0;i<fires.length;i++)if(Math.hypot(fires[i].x-p.x,fires[i].z-p.z)<mind){say('Too close to another fire or torch.');return false;}
   }else if(id==='bed'){
-    for(i=0;i<beds.length;i++){if(Math.hypot(beds[i].x-p.x,beds[i].z-p.z)<2.5){say('There is already a bedroll here.');return}}
-    if(Math.max(Math.abs(heightAt(p.x+1.2,p.z)-heightAt(p.x-1.2,p.z)),Math.abs(heightAt(p.x,p.z+1.2)-heightAt(p.x,p.z-1.2)))>1.35){say('The ground is too uneven for a bedroll. Find flatter ground.');return}
-    if(!bedHasSafeExit(p.x,p.z)){say('There is no safe space around this spot. Clear nearby walls or choose a flatter, more open place.');return}
+    for(i=0;i<beds.length;i++)if(Math.hypot(beds[i].x-p.x,beds[i].z-p.z)<2.5){say('There is already a bedroll here.');return false;}
+    if(Math.max(Math.abs(heightAt(p.x+1.2,p.z)-heightAt(p.x-1.2,p.z)),Math.abs(heightAt(p.x,p.z+1.2)-heightAt(p.x,p.z-1.2)))>1.35){say('The ground is too uneven for a bedroll. Find flatter ground.');return false;}
+    if(!bedHasSafeExit(p.x,p.z)){say('There is no safe space around this spot. Clear nearby walls or choose a flatter, more open place.');return false;}
   }else if(id==='chest'){
-    for(i=0;i<chests.length;i++){if(Math.hypot(chests[i].x-p.x,chests[i].z-p.z)<2.5){say('A storage chest is already nearby.');return}}
+    for(i=0;i<chests.length;i++)if(Math.hypot(chests[i].x-p.x,chests[i].z-p.z)<2.5){say('A storage chest is already nearby.');return false;}
   }
-  addStructure(id,p.x,p.z);
-  takeItem(id,1);renderInv(true);save();
-  if(id==='bed')say('Bedroll placed. You will wake up here if you pass out.');
+  var target=id==='bed'?beds:(id==='chest'?chests:((id==='fire'||id==='torch')?fires:walls));
+  var beforeSlots=cloneInventorySlots(slots),beforeCount=target.length;
+  if(!takeItem(id,1)){say('Building item is no longer available.');return false;}
+  try{addStructure(id,p.x,p.z);}catch(placeError){
+    while(target.length>beforeCount){var partial=target.pop();if(partial&&partial.g){scene.remove(partial.g);partial.g.traverse(function(o){if(o.geometry&&o.geometry.dispose)o.geometry.dispose();});}}
+    restoreInventorySlots(slots,beforeSlots);renderInv(true);reportRuntimeIssue('structure-place','The structure could not be placed. Its materials were restored.',placeError&&placeError.stack);say('Placement failed. Your materials were restored.',4);return false;
+  }
+  var created=target[target.length-1];renderInv(true);
+  if(!save()){
+    target.pop();if(created&&created.g){scene.remove(created.g);created.g.traverse(function(o){if(o.geometry&&o.geometry.dispose)o.geometry.dispose();});}
+    restoreInventorySlots(slots,beforeSlots);renderInv(true);say('Building was rolled back because progress could not be saved. Check device storage.',4);return false;
+  }
+  if(id==='bed')say('Bedroll placed. You will wake up here if you pass out.');return true;
 }
 var ghost={};
 (function(){
@@ -4169,7 +4321,7 @@ function update(dt){
   if(P.food<20&&!hungerWarned){say('You are hungry. Eat berries or crafted food soon.',4);hungerWarned=true;}
   if(P.food>28)hungerWarned=false;
   eatCool-=dt;
-  if(P.food<55&&countOf('berry')>0&&eatCool<=0){takeItem('berry',1);P.food=Math.min(100,P.food+25);eatCool=0.6;pop(P.x,P.y+2.6,P.z,'Ate a berry','#f19ab0')}
+  if(P.food<55&&countOf('berry')>0&&eatCool<=0){if(takeItem('berry',1)){P.food=Math.min(100,P.food+25);eatCool=0.6;pop(P.x,P.y+2.6,P.z,'Ate a berry','#f19ab0');}}
   if(P.food<=0)playerDamage(2*dt,null);else if(P.food>40&&P.hp<(P.maxHp||100))P.hp=Math.min(P.maxHp||100,P.hp+2*dt);
 
   var i,j;
@@ -4698,7 +4850,7 @@ function beginDeath(){
   Object.keys(keys).forEach(function(k){keys[k]=false});joy.x=0;joy.y=0;held.gather=false;
   if(bagOpen){bagOpen=false;$('bag').hidden=true;}
   $('settingsPanel').hidden=true;$('pausePanel').hidden=true;pauseOpen=false;
-  ['wood','stone','fiber'].forEach(function(id){takeItem(id,Math.floor(countOf(id)/2))});
+  ['wood','stone','fiber'].forEach(function(id){var amount=Math.floor(countOf(id)/2);if(amount>0)takeItem(id,amount);});
   wraiths.forEach(function(w){scene.remove(w.g)});wraiths.length=0;
   var sel=$('deathSpawn');sel.innerHTML='';
   if(beds.length){var opt=document.createElement('option');opt.value='bed';opt.textContent='Last placed bedroll';sel.appendChild(opt);}
