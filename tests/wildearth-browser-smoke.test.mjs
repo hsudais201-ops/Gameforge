@@ -133,8 +133,10 @@ test('browser gameplay smoke: create, craft, persist workbench, save, return, re
 
     await page.locator('#bBag').click();
     await page.locator('#bag').waitFor({ state: 'visible' });
-    await page.locator('[data-bag-tab="crafting"]').click();
     await page.locator('#bagHotbar [data-slot="0"]').click();
+    const selectedMaterialClass = await page.locator('#bagHotbar [data-slot="0"]').getAttribute('class');
+    assert.match(selectedMaterialClass || '', /\\bmv\\b/, 'select the material while the inventory tab is visible');
+    await page.locator('[data-bag-tab="crafting"]').click();
     await page.locator('#benchGrid [data-benchcell="0"]').click();
     await page.locator('#craftList [data-craft="ball"]').click();
     await page.locator('#craftAmount').fill('2');
