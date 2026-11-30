@@ -133,15 +133,24 @@ test('browser gameplay smoke: create, craft, persist workbench, save, return, re
     await page.waitForTimeout(180);
     const startPosition = await page.evaluate(() => ({ x:window.__dbg.P.x, z:window.__dbg.P.z }));
     await page.keyboard.down('w');
-    await page.waitForTimeout(120);
+    await page.waitForFunction(() => window.__dbg?.P && window.__dbg.P.speed > 0.08,
+      null, { polling: 100, timeout: 15_000 });
     const earlyState = await page.evaluate(() => ({ speed:window.__dbg.P.speed, key:window.__dbg.getKeys().KeyW, menuOpen:window.__dbg.isMenuOpen(), vx:window.__dbg.motion.x, vz:window.__dbg.motion.z, keyBindings:window.__dbg.getKeyBindings() }));
-    await page.waitForTimeout(500);
-    await page.keyboard.up('w');
+    await page.waitForFunction(({ start, initialSpeed }) => {
+      const debug = window.__dbg;
+      if (!debug?.P) return false;
+      const distance = Math.hypot(debug.P.x-start.x,debug.P.z-start.z);
+      return distance > 0.75 && debug.P.speed > initialSpeed + 0.12;
+    }, { start:startPosition, initialSpeed:earlyState.speed }, { polling:100, timeout:20_000 });
     const fullMotion = await page.evaluate(() => ({ x:window.__dbg.P.x, z:window.__dbg.P.z, speed:window.__dbg.P.speed }));
     const movedDistance = Math.hypot(fullMotion.x-startPosition.x,fullMotion.z-startPosition.z);
     assert.ok(movedDistance>0.75,'keyboard movement must move the player in the real browser: '+JSON.stringify({startPosition,earlyState,fullMotion,movedDistance}));
     assert.ok(fullMotion.speed>earlyState.speed+0.12,'player speed should build through acceleration rather than jump instantly');
-    await page.waitForTimeout(500);
+    await page.keyboard.up('w');
+    await page.waitForFunction(() => {
+      const debug = window.__dbg;
+      return !!debug?.P && !!debug.motion && debug.P.speed<0.03&&Math.hypot(debug.motion.x,debug.motion.z)<0.05;
+    }, null, { polling:100, timeout:20_000 });
     const settledMotion = await page.evaluate(() => ({ speed:window.__dbg.P.speed, vx:window.__dbg.motion.x, vz:window.__dbg.motion.z }));
     assert.ok(settledMotion.speed<0.03&&Math.hypot(settledMotion.vx,settledMotion.vz)<0.05,'released movement must settle to rest');
 
