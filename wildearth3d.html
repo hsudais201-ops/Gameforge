@@ -3424,7 +3424,7 @@ if(location.hash==='#chop'){
   if(dtr){P.x=dtr.x-2.4;P.z=dtr.z;P.y=heightAt(P.x,P.z);P.face=Math.atan2(dtr.x-P.x,dtr.z-P.z);dtr.hp=1}
   window.__dbg={dtr:dtr};
 }
-if(location.hash==='#craft'||location.hash==='#chop')window.__dbg=Object.assign(window.__dbg||{},{falls:falls,P:P,motion:playerMotion,slots:slots,walls:walls,fires:fires,beds:beds});
+if(location.hash==='#craft'||location.hash==='#chop')window.__dbg=Object.assign(window.__dbg||{},{falls:falls,P:P,motion:playerMotion,keys:keys,keyBindings:keyBindings,isMenuOpen:function(){return menuOpen;},slots:slots,walls:walls,fires:fires,beds:beds});
 for(var wi=0;wi<(isMobile?28:40);wi++)spawnWild();
 // Let the title menu and world seed render before the initial visibility pass. This avoids a long main-thread stall on low-memory Chromebooks.
 var initialStreamAttempts=0;

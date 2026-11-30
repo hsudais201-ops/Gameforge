@@ -134,12 +134,12 @@ test('browser gameplay smoke: create, craft, persist workbench, save, return, re
     const startPosition = await page.evaluate(() => ({ x:window.__dbg.P.x, z:window.__dbg.P.z }));
     await page.keyboard.down('w');
     await page.waitForTimeout(120);
-    const earlyState = await page.evaluate(() => ({ speed:window.__dbg.P.speed, key:window.keys.KeyW, menuOpen:window.menuOpen, vx:window.__dbg.motion.x, vz:window.__dbg.motion.z }));
+    const earlyState = await page.evaluate(() => ({ speed:window.__dbg.P.speed, key:window.__dbg.keys.KeyW, menuOpen:window.__dbg.isMenuOpen(), vx:window.__dbg.motion.x, vz:window.__dbg.motion.z }));
     await page.waitForTimeout(500);
     await page.keyboard.up('w');
     const fullMotion = await page.evaluate(() => ({ x:window.__dbg.P.x, z:window.__dbg.P.z, speed:window.__dbg.P.speed }));
     const movedDistance = Math.hypot(fullMotion.x-startPosition.x,fullMotion.z-startPosition.z);
-    assert.ok(movedDistance>0.75,'keyboard movement must move the player in the real browser: '+JSON.stringify({startPosition,earlyState,fullMotion,movedDistance,menuOpen:window.menuOpen,keyBindings:window.keyBindings})); 
+    assert.ok(movedDistance>0.75,'keyboard movement must move the player in the real browser: '+JSON.stringify({startPosition,earlyState,fullMotion,movedDistance,menuOpen:window.__dbg.isMenuOpen(),keyBindings:window.__dbg.keyBindings})); 
     assert.ok(fullMotion.speed>earlyState.speed+0.12,'player speed should build through acceleration rather than jump instantly');
     await page.waitForTimeout(500);
     const settledMotion = await page.evaluate(() => ({ speed:window.__dbg.P.speed, vx:window.__dbg.motion.x, vz:window.__dbg.motion.z }));
