@@ -130,6 +130,19 @@ test('browser gameplay smoke: create, craft, persist workbench, save, return, re
 
     await page.locator('#playSelected').click();
     await page.locator('#mainMenu').waitFor({ state: 'hidden' });
+    await page.waitForTimeout(180);
+    const startPosition = await page.evaluate(() => ({ x:window.__dbg.P.x, z:window.__dbg.P.z }));
+    await page.keyboard.down('w');
+    await page.waitForTimeout(120);
+    const earlyMotion = await page.evaluate(() => window.__dbg.P.speed);
+    await page.waitForTimeout(500);
+    await page.keyboard.up('w');
+    const fullMotion = await page.evaluate(() => ({ x:window.__dbg.P.x, z:window.__dbg.P.z, speed:window.__dbg.P.speed }));
+    assert.ok(Math.hypot(fullMotion.x-startPosition.x,fullMotion.z-startPosition.z)>0.75,'keyboard movement must move the player in the real browser');
+    assert.ok(fullMotion.speed>earlyMotion+0.12,'player speed should build through acceleration rather than jump instantly');
+    await page.waitForTimeout(500);
+    const settledMotion = await page.evaluate(() => ({ speed:window.__dbg.P.speed, vx:window.__dbg.motion.x, vz:window.__dbg.motion.z }));
+    assert.ok(settledMotion.speed<0.03&&Math.hypot(settledMotion.vx,settledMotion.vz)<0.05,'released movement must settle to rest');
 
     await page.locator('#bBag').click();
     await page.locator('#bag').waitFor({ state: 'visible' });

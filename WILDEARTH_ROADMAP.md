@@ -71,6 +71,7 @@ These foundations are not a claim that the game is finished. The remaining roadm
 - [x] Third-person player movement, camera-relative controls, sprint, dodge, swimming, and keyboard/touch/gamepad input.
 - [x] Character customization, presets, outfit slots, and animation preview foundation.
 - [ ] Tune acceleration, deceleration, turning, jump/fall response, slope handling, and ground contact.
+- [x] Add bounded ground acceleration/deceleration and slope-aware movement steps while preserving camera-relative input, sprint, dodge, swimming, and collision fallback.
 - [ ] Make camera collision, terrain clipping, indoor framing, and target tracking reliable.
 - [ ] Complete a consistent player animation set: idle, walk, run, sprint, jump, fall, land, swim, gather, interact, dodge, hit, death, and weapon attacks.
 - [ ] Blend animation states smoothly and prevent foot sliding, snapping, and stuck poses.

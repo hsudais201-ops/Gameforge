@@ -2463,6 +2463,29 @@ function isHeadSubmerged(waterSurface,groundY,alreadySwimming){
 }
 function swimFloatHeight(waterSurface){return waterSurface-2.28;}
 var P={x:0,y:0,z:4,hp:100,maxHp:100,level:1,xp:0,statPoints:0,stats:{vitality:0,power:0,tamer:0},food:100,stamina:100,sprinting:false,dodge:0,invulnerable:0,dodgeX:0,dodgeZ:0,yaw:0,face:0,walk:0,swing:0,cool:0,speed:0,wetness:0,temperature:0.5,oxygen:100,swimming:false};
+var playerMotion={x:0,z:0};
+function resetPlayerMotion(){playerMotion.x=0;playerMotion.z=0;P.speed=0;}
+function approachPlayerMotion(motion,targetX,targetZ,maxDelta){
+  if(!motion)return false;
+  if(!Number.isFinite(motion.x))motion.x=0;
+  if(!Number.isFinite(motion.z))motion.z=0;
+  targetX=Number.isFinite(targetX)?targetX:0;
+  targetZ=Number.isFinite(targetZ)?targetZ:0;
+  maxDelta=Number.isFinite(maxDelta)?Math.max(0,maxDelta):0;
+  var dx=targetX-motion.x,dz=targetZ-motion.z,distance=Math.hypot(dx,dz);
+  if(!Number.isFinite(distance)){motion.x=0;motion.z=0;return false;}
+  if(distance<=maxDelta||distance<0.0001){motion.x=targetX;motion.z=targetZ;}
+  else if(maxDelta>0){var scale=maxDelta/distance;motion.x+=dx*scale;motion.z+=dz*scale;}
+  return true;
+}
+function playerStepIsWalkable(rise,distance,maxGrade,maxStepHeight){
+  if(!Number.isFinite(rise)||!Number.isFinite(distance))return false;
+  if(rise<=0)return true;
+  var grade=Number.isFinite(maxGrade)?Math.max(0.1,Math.min(3,maxGrade)):1.25;
+  var stepLimit=Number.isFinite(maxStepHeight)?Math.max(0.05,Math.min(1.5,maxStepHeight)):0.62;
+  return rise<=Math.min(stepLimit,Math.max(0.08,Math.max(0,distance)*grade));
+}
+
 function saveAudioPrefs(){writePreferenceObject(AUDIO_KEY,audioPrefs,256);}
 var audioFailureReported=false;
 function initAudio(){
@@ -3045,8 +3068,8 @@ function addCaveEntrance(x,z){
   room.position.set(x,floorY,z);scene.add(room);
   var cave={x:x,z:z,surfaceY:surfaceY,floorY:floorY,entrance:entrance,room:room};caveEntrances.push(cave);return cave;
 }
-function enterCave(cave){if(!cave)return;caveMode=true;activeCave=cave;cave.room.visible=true;P.x=cave.x;P.z=cave.z+2.5;P.y=cave.floorY+1;P.swimming=false;P.oxygen=100;P.face=Math.PI;regroupCompanionsNearPlayer();say('Entered the Lumen Cavern. Follow the glowing crystals back to the exit.',5);$('cavePrompt').hidden=true;}
-function exitCave(){if(!activeCave)return;var cave=activeCave;P.x=cave.x;P.z=cave.z-4;P.y=cave.surfaceY+1;caveMode=false;activeCave=null;P.oxygen=100;regroupCompanionsNearPlayer();$('cavePrompt').hidden=true;say('You returned to the wilderness.',3);}
+function enterCave(cave){if(!cave)return;caveMode=true;activeCave=cave;cave.room.visible=true;P.x=cave.x;P.z=cave.z+2.5;P.y=cave.floorY+1;resetPlayerMotion();P.swimming=false;P.oxygen=100;P.face=Math.PI;regroupCompanionsNearPlayer();say('Entered the Lumen Cavern. Follow the glowing crystals back to the exit.',5);$('cavePrompt').hidden=true;}
+function exitCave(){if(!activeCave)return;var cave=activeCave;P.x=cave.x;P.z=cave.z-4;P.y=cave.surfaceY+1;resetPlayerMotion();caveMode=false;activeCave=null;P.oxygen=100;regroupCompanionsNearPlayer();$('cavePrompt').hidden=true;say('You returned to the wilderness.',3);}
 var initialCave=addCaveEntrance(-52,42);
 var riverPaths=[
   [[-138,-92],[-95,-62],[-54,-36],[-12,-8],[34,18],[78,43],[132,78]],
@@ -3367,7 +3390,7 @@ function load(){
     if(saveBlocked)return false;
     if(!d)d=validSave(localStorage.getItem(OLD_KEY));
     if(saveBlocked||!d)return false;
-    P.x=d.P.x;P.z=d.P.z;if(d.progress){P.level=clamp(Math.floor(d.progress.level)||1,1,100);P.xp=Math.max(0,Math.floor(d.progress.xp)||0);P.statPoints=Math.max(0,Math.floor(d.progress.statPoints)||0);P.stats={vitality:clamp(Math.floor(d.progress.stats&&d.progress.stats.vitality)||0,0,10),power:clamp(Math.floor(d.progress.stats&&d.progress.stats.power)||0,0,10),tamer:clamp(Math.floor(d.progress.stats&&d.progress.stats.tamer)||0,0,10)};P.maxHp=100+P.stats.vitality*10;P.hp=Math.min(P.maxHp,P.hp);}if(Array.isArray(d.progress&&d.progress.caught))catchIndex=d.progress.caught.slice(0,SPECIES.length).map(function(v){return Math.max(0,Math.floor(v)||0)});else if(Array.isArray(d.team)||Array.isArray(d.reserve))(Array.isArray(d.team)?d.team:[]).concat(Array.isArray(d.reserve)?d.reserve:[]).forEach(function(t){if(t&&Number.isInteger(t.sp)&&t.sp>=0&&t.sp<SPECIES.length)catchIndex[t.sp]++;});discoveredSpecies=normalizeSpeciesDiscovery(d.progress&&d.progress.discoveredSpecies,catchIndex);bossDefeated=d.bossDefeated===true;rareEventClaimed=d.rareEventClaimed===true;cosmeticUnlockIds=Array.isArray(d.cosmeticUnlockIds)?d.cosmeticUnlockIds.filter(function(id){return ['aurora_hair','wraith_violet','pathfinder_gold'].indexOf(id)>=0}):[];toolDurability={};if(d.toolDurability&&typeof d.toolDurability==='object')Object.keys(TOOL_MAX).forEach(function(id){if(isFinite(d.toolDurability[id]))toolDurability[id]=clamp(d.toolDurability[id],0,TOOL_MAX[id]);});companionMode=['follow','hold','defend','attack'].indexOf(d.companionMode)>=0?d.companionMode:'follow';explorationDistance=isFinite(d.explorationDistance)?Math.max(0,d.explorationDistance):0;P.hp=isFinite(d.P.hp)?clamp(d.P.hp,0,P.maxHp||100):(P.maxHp||100);P.food=isFinite(d.P.food)?clamp(d.P.food,0,100):60;P.stamina=isFinite(d.P.stamina)?clamp(d.P.stamina,0,100):100;P.wetness=isFinite(d.P.wetness)?clamp(d.P.wetness,0,100):0;P.oxygen=isFinite(d.P.oxygen)?clamp(d.P.oxygen,0,100):100;P.y=heightAt(P.x,P.z);
+    P.x=d.P.x;P.z=d.P.z;resetPlayerMotion();if(d.progress){P.level=clamp(Math.floor(d.progress.level)||1,1,100);P.xp=Math.max(0,Math.floor(d.progress.xp)||0);P.statPoints=Math.max(0,Math.floor(d.progress.statPoints)||0);P.stats={vitality:clamp(Math.floor(d.progress.stats&&d.progress.stats.vitality)||0,0,10),power:clamp(Math.floor(d.progress.stats&&d.progress.stats.power)||0,0,10),tamer:clamp(Math.floor(d.progress.stats&&d.progress.stats.tamer)||0,0,10)};P.maxHp=100+P.stats.vitality*10;P.hp=Math.min(P.maxHp,P.hp);}if(Array.isArray(d.progress&&d.progress.caught))catchIndex=d.progress.caught.slice(0,SPECIES.length).map(function(v){return Math.max(0,Math.floor(v)||0)});else if(Array.isArray(d.team)||Array.isArray(d.reserve))(Array.isArray(d.team)?d.team:[]).concat(Array.isArray(d.reserve)?d.reserve:[]).forEach(function(t){if(t&&Number.isInteger(t.sp)&&t.sp>=0&&t.sp<SPECIES.length)catchIndex[t.sp]++;});discoveredSpecies=normalizeSpeciesDiscovery(d.progress&&d.progress.discoveredSpecies,catchIndex);bossDefeated=d.bossDefeated===true;rareEventClaimed=d.rareEventClaimed===true;cosmeticUnlockIds=Array.isArray(d.cosmeticUnlockIds)?d.cosmeticUnlockIds.filter(function(id){return ['aurora_hair','wraith_violet','pathfinder_gold'].indexOf(id)>=0}):[];toolDurability={};if(d.toolDurability&&typeof d.toolDurability==='object')Object.keys(TOOL_MAX).forEach(function(id){if(isFinite(d.toolDurability[id]))toolDurability[id]=clamp(d.toolDurability[id],0,TOOL_MAX[id]);});companionMode=['follow','hold','defend','attack'].indexOf(d.companionMode)>=0?d.companionMode:'follow';explorationDistance=isFinite(d.explorationDistance)?Math.max(0,d.explorationDistance):0;P.hp=isFinite(d.P.hp)?clamp(d.P.hp,0,P.maxHp||100):(P.maxHp||100);P.food=isFinite(d.P.food)?clamp(d.P.food,0,100):60;P.stamina=isFinite(d.P.stamina)?clamp(d.P.stamina,0,100):100;P.wetness=isFinite(d.P.wetness)?clamp(d.P.wetness,0,100):0;P.oxygen=isFinite(d.P.oxygen)?clamp(d.P.oxygen,0,100):100;P.y=heightAt(P.x,P.z);
     if(Array.isArray(d.slots)){
       slots=migrateInventorySlots(d.slots,ITEMS,NSLOTS,HOT);
       hotSel=clamp(d.hot|0,0,HOT-1);
@@ -3401,7 +3424,7 @@ if(location.hash==='#chop'){
   if(dtr){P.x=dtr.x-2.4;P.z=dtr.z;P.y=heightAt(P.x,P.z);P.face=Math.atan2(dtr.x-P.x,dtr.z-P.z);dtr.hp=1}
   window.__dbg={dtr:dtr};
 }
-if(location.hash==='#craft'||location.hash==='#chop')window.__dbg=Object.assign(window.__dbg||{},{falls:falls,P:P,slots:slots,walls:walls,fires:fires,beds:beds});
+if(location.hash==='#craft'||location.hash==='#chop')window.__dbg=Object.assign(window.__dbg||{},{falls:falls,P:P,motion:playerMotion,slots:slots,walls:walls,fires:fires,beds:beds});
 for(var wi=0;wi<(isMobile?28:40);wi++)spawnWild();
 // Let the title menu and world seed render before the initial visibility pass. This avoids a long main-thread stall on low-memory Chromebooks.
 var initialStreamAttempts=0;
@@ -4278,22 +4301,45 @@ function update(dt){
   else{P.stamina=Math.min(100,P.stamina+17*dt);if(P.stamina>25)sprintEmptyNotified=false;}
   $('bSprint').style.opacity=P.sprinting?'1':(P.stamina<5?'0.55':'0.85');
   var spd=6*(P.dodge>0?2.35:(P.sprinting?1.6:1))*(P.swimming?0.58:1)*(frostSlowTimer>0?0.58:1);
-  P.speed=0;
-  if(ml>0.08){
-    var nx=P.x+wx*spd*dt,nz=P.z+wz*spd*dt,step=Math.hypot(wx,wz)*spd*dt||0.001;
-    var tries=[[nx,nz],[nx,P.z],[P.x,nz]];
-    for(var ti=0;ti<3;ti++){
-      var h2=heightAt(tries[ti][0],tries[ti][1]);
-      var currentGround=heightAt(P.x,P.z);
-      if((h2-currentGround)/step>1.6)continue;
-      P.x=tries[ti][0];P.z=tries[ti][1];break;
-    }
-    P.face=Math.atan2(wx,wz);P.speed=ml*(spd/6);
+  var targetVX=ml>0.08?wx*spd:0,targetVZ=ml>0.08?wz*spd:0;
+  if(P.dodge>0){playerMotion.x=targetVX;playerMotion.z=targetVZ;}
+  else{
+    var motionAccel=P.swimming?(ml>0.08?10:14):(ml>0.08?28:36);
+    if(frostSlowTimer>0)motionAccel*=0.85;
+    approachPlayerMotion(playerMotion,targetVX,targetVZ,motionAccel*dt);
   }
+  var motionSpeed=Math.hypot(playerMotion.x,playerMotion.z);
+  if(motionSpeed<0.025&&ml<=0.08&&P.dodge<=0){playerMotion.x=0;playerMotion.z=0;motionSpeed=0;}
+  if(motionSpeed>0.08){
+    var nx=P.x+playerMotion.x*dt,nz=P.z+playerMotion.z*dt,currentGround=heightAt(P.x,P.z),movedBy=0;
+    for(var ti=0;ti<3;ti++){
+      var tryX=ti===2?P.x:nx,tryZ=ti===1?P.z:nz;
+      var stepDistance=Math.hypot(tryX-P.x,tryZ-P.z)||0.001;
+      var nextGround=heightAt(tryX,tryZ);
+      if(!playerStepIsWalkable(nextGround-currentGround,stepDistance,1.25,0.62))continue;
+      P.x=tryX;P.z=tryZ;movedBy=ti+1;break;
+    }
+    if(movedBy===2)playerMotion.z=0;
+    else if(movedBy===3)playerMotion.x=0;
+    else if(movedBy===0){playerMotion.x=0;playerMotion.z=0;}
+    if(Math.hypot(playerMotion.x,playerMotion.z)>0.08)P.face=Math.atan2(playerMotion.x,playerMotion.z);
+  }
+  var beforeBoundsX=P.x,beforeBoundsZ=P.z;
   P.x=clamp(P.x,-HALF+6,HALF-6);P.z=clamp(P.z,-HALF+6,HALF-6);
+  if(P.x!==beforeBoundsX)playerMotion.x=0;
+  if(P.z!==beforeBoundsZ)playerMotion.z=0;
+  var beforeBoxX=P.x,beforeBoxZ=P.z;
   pushOutBoxes(P,0.5);
+  if(Math.abs(P.x-beforeBoxX)>0.02)playerMotion.x=0;
+  if(Math.abs(P.z-beforeBoxZ)>0.02)playerMotion.z=0;
   explorationDistance+=Math.hypot(P.x-travelStartX,P.z-travelStartZ);
-  if(caveMode&&activeCave){P.x=clamp(P.x,activeCave.x-6.8,activeCave.x+6.8);P.z=clamp(P.z,activeCave.z-5.2,activeCave.z+5.2);}
+  if(caveMode&&activeCave){
+    var beforeCaveX=P.x,beforeCaveZ=P.z;
+    P.x=clamp(P.x,activeCave.x-6.8,activeCave.x+6.8);P.z=clamp(P.z,activeCave.z-5.2,activeCave.z+5.2);
+    if(P.x!==beforeCaveX)playerMotion.x=0;
+    if(P.z!==beforeCaveZ)playerMotion.z=0;
+  }
+  P.speed=Math.hypot(playerMotion.x,playerMotion.z)/6;
   var groundY=caveMode&&activeCave?activeCave.floorY:heightAt(P.x,P.z),riverDepth=caveMode?0:riverDepthAt(P.x,P.z),waterSurface=riverDepth>0?groundY+0.3:WATER,waterColumn=caveMode?0:Math.max(0,waterSurface-groundY);
   // Shallow rivers and ponds are wading depth. Swimming starts only when the
   // water reaches the character's head, with a small exit hysteresis to stop flicker.
@@ -4864,7 +4910,7 @@ function finishRespawn(){
   if(!spawn&&choice==='bed')say('Your bedroll area is blocked. Returning to base camp instead.');
   if(!spawn)spawn=safeRespawnPoint(0,4);
   if(!spawn)spawn={x:0,z:4,y:heightAt(0,4)};
-  P.x=spawn.x;P.z=spawn.z;P.y=spawn.y;P.hp=100;P.food=60;P.stamina=100;P.sprinting=false;P.speed=0;P.swing=0;P.cool=0;
+  P.x=spawn.x;P.z=spawn.z;P.y=spawn.y;resetPlayerMotion();P.hp=100;P.food=60;P.stamina=100;P.sprinting=false;P.speed=0;P.swing=0;P.cool=0;
   held.sprint=false;held.gather=false;joy.x=0;joy.y=0;Object.keys(keys).forEach(function(k){keys[k]=false});
   wraiths.forEach(function(w){scene.remove(w.g)});wraiths.length=0;
   dead=false;respawnTimer=0;$('deathPanel').hidden=true;last=performance.now();save();updateHud();

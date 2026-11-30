@@ -2284,3 +2284,34 @@ test('persistent quest, achievement, cosmetic, landmark, and exploration records
   assert.equal(helpers.inspectSave(JSON.stringify(invalid[0])).data,null,'unknown achievement IDs must make a save eligible for backup recovery');
   assert.equal(helpers.validStructureCounts({version:6,P:{x:0,z:0},questCompletedIds:[],questAbandonedIds:[],exploredCells:[]}),true,'empty and legacy-compatible progression records remain valid');
 });
+
+test('player motion accelerates, brakes, and turns with bounded frame-independent velocity changes', () => {
+  const approach = new Function(extractGameFunction('approachPlayerMotion') + ';return approachPlayerMotion;')();
+  const motion = {x:0,z:0};
+  assert.equal(approach(motion,6,0,2),true);
+  assert.deepEqual(motion,{x:2,z:0},'acceleration must be bounded by the supplied delta');
+  approach(motion,6,0,2);
+  assert.deepEqual(motion,{x:4,z:0});
+  approach(motion,6,0,10);
+  assert.deepEqual(motion,{x:6,z:0},'motion must reach its target without overshoot');
+  approach(motion,0,0,1.5);
+  assert.deepEqual(motion,{x:4.5,z:0},'releasing movement must decelerate smoothly');
+  const beforeTurn={x:motion.x,z:motion.z};
+  approach(motion,0,6,1);
+  assert.ok(Math.hypot(motion.x-beforeTurn.x,motion.z-beforeTurn.z)<=1.000001,'turning must stay within the acceleration budget');
+  assert.ok(motion.x<beforeTurn.x&&motion.z>beforeTurn.z,'turning must blend both horizontal axes');
+  const beforePause={x:motion.x,z:motion.z};
+  approach(motion,0,6,0);
+  assert.deepEqual(motion,beforePause,'zero elapsed time must not change velocity');
+  approach(motion,NaN,Infinity,100);
+  assert.deepEqual(motion,{x:0,z:0},'invalid targets must safely brake toward rest');
+});
+
+test('player terrain steps reject steep upward ledges and preserve safe slopes and descents', () => {
+  const walkable = new Function(extractGameFunction('playerStepIsWalkable') + ';return playerStepIsWalkable;')();
+  assert.equal(walkable(0.2,0.5,1.25,0.62),true,'moderate uphill movement should remain traversable');
+  assert.equal(walkable(0.5,0.2,1.25,0.62),false,'a steep short ledge should be rejected');
+  assert.equal(walkable(0.8,1,1.25,0.62),false,'the absolute step-height limit must be enforced');
+  assert.equal(walkable(-1.8,0.2,1.25,0.62),true,'downhill movement should remain possible for falling and drop handling');
+  assert.equal(walkable(NaN,1,1.25,0.62),false);
+});
