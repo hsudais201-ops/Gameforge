@@ -182,15 +182,20 @@ test('browser gameplay smoke: create, craft, persist workbench, save, return, re
     await page.locator('#bBag').click({ timeout: 10000 });
     await page.locator('#bag').waitFor({ state: 'visible', timeout: 10000 });
     console.log('[browser smoke] inventory responsive after camera sweep');
-    await page.locator('#bag').waitFor({ state: 'visible' });
-    await page.locator('#bagHotbar [data-slot="0"]').click();
+    console.log('[browser smoke] selecting first inventory slot');
+    await page.locator('#bagHotbar [data-slot="0"]').click({ timeout: 10000 });
+    console.log('[browser smoke] first inventory slot selected');
     const selectedMaterialClass = await page.locator('#bagHotbar [data-slot="0"]').getAttribute('class');
     assert.ok((selectedMaterialClass || '').split(' ').includes('mv'), 'select the material while the inventory tab is visible');
-    await page.locator('[data-bag-tab="crafting"]').click();
-    await page.locator('#benchGrid [data-benchcell="0"]').click();
-    await page.locator('#craftList [data-craft="ball"]').click();
-    await page.locator('#craftAmount').fill('2');
-    await page.locator('#craftSelected').click();
+    await page.locator('[data-bag-tab="crafting"]').click({ timeout: 10000 });
+    console.log('[browser smoke] crafting tab opened');
+    await page.locator('#benchGrid [data-benchcell="0"]').click({ timeout: 10000 });
+    console.log('[browser smoke] workbench cell selected');
+    await page.locator('#craftList [data-craft="ball"]').click({ timeout: 10000 });
+    console.log('[browser smoke] capture ball recipe selected');
+    await page.locator('#craftAmount').fill('2', { timeout: 10000 });
+    await page.locator('#craftSelected').click({ timeout: 10000 });
+    console.log('[browser smoke] crafting action completed');
     const craftedState = await page.evaluate(id => {
       const save = JSON.parse(localStorage.getItem('mfwilds3d_world_' + id));
       const count = itemId => (save.slots || []).reduce((total, item) => total + (item && item.id === itemId ? item.n : 0), 0);
