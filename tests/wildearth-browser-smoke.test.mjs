@@ -178,8 +178,10 @@ test('browser gameplay smoke: create, craft, persist workbench, save, return, re
     assert.ok(cameraCollision.distance<6,'the real browser camera must retract before a tree canopy: '+JSON.stringify(cameraCollision));
     assert.ok(cameraCollision.y>=cameraCollision.groundY+0.7,'the real browser camera must stay above sampled terrain: '+JSON.stringify(cameraCollision));
     console.log('[browser smoke] camera collision validated');
-
-    await page.locator('#bBag').click();
+    await page.waitForFunction(() => document.getElementById('bBag')?.getBoundingClientRect().width > 0, null, { timeout: 10000 });
+    await page.locator('#bBag').click({ timeout: 10000 });
+    await page.locator('#bag').waitFor({ state: 'visible', timeout: 10000 });
+    console.log('[browser smoke] inventory responsive after camera sweep');
     await page.locator('#bag').waitFor({ state: 'visible' });
     await page.locator('#bagHotbar [data-slot="0"]').click();
     const selectedMaterialClass = await page.locator('#bagHotbar [data-slot="0"]').getAttribute('class');

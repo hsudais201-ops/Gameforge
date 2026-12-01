@@ -529,8 +529,33 @@ test('cave camera stays inside the room and camera distance recovers smoothly', 
   assert.equal(approach(3,9,0),3,'zero elapsed time must not move the camera');
   assert.equal(approach(NaN,5,0.05),5,'invalid camera distance must recover to a finite target');
   assert.ok(gameScript.includes('camera.lookAt(tx,ty,tz)'),'camera tracking must keep the player as its live target');
-  assert.ok(gameScript.includes('cameraBoomLimit(cameraTargetScratch,cameraDesiredScratch,heightAt,res,walls,fires,0.72,8,0.32)'));
+  assert.ok(gameScript.includes('cachedCameraBoomLimit(cameraTargetScratch,cameraDesiredScratch,heightAt,res,walls,fires,0.72,8,0.32,dt)'));
   assert.ok(gameScript.includes('constrainCameraToCave(cameraDesiredScratch,activeCave,0.72,cameraDesiredScratch)'));
+});
+
+test('camera obstruction sweeps reuse bounded results and refresh on elapsed time or meaningful movement', () => {
+  const source=[
+    'var cameraSweepCache={valid:false,elapsed:1,limit:1,tx:0,ty:0,tz:0,dx:0,dy:0,dz:0};',
+    extractGameFunction('cachedCameraBoomLimit')
+  ].join('\n');
+  let calls=0;
+  const cached=new Function('clamp','cameraBoomLimit',source+';return cachedCameraBoomLimit;')(
+    (v,a,b)=>Math.max(a,Math.min(b,v)),
+    ()=>{calls++;return calls/10;}
+  );
+  const target={x:0,y:2,z:0},desired={x:0,y:6,z:10},ground=()=>0;
+  assert.equal(cached(target,desired,ground,[],[],[],0.72,8,0.32,0),0.1);
+  target.x=0.1;desired.x=0.1;
+  assert.equal(cached(target,desired,ground,[],[],[],0.72,8,0.32,0.016),0.1,'small camera movement should reuse the previous safe sweep');
+  assert.equal(calls,1);
+  cached(target,desired,ground,[],[],[],0.72,8,0.32,0.05);
+  assert.equal(calls,1,'the sweep should stay cached before its refresh interval');
+  assert.equal(cached(target,desired,ground,[],[],[],0.72,8,0.32,0.05),0.2,'elapsed time must refresh the collision sweep');
+  assert.equal(calls,2);
+  target.x=0.7;desired.x=0.7;
+  assert.equal(cached(target,desired,ground,[],[],[],0.72,8,0.32,0.016),0.3,'meaningful target movement must refresh immediately');
+  assert.equal(calls,3);
+  assert.equal(cached({x:NaN,y:2,z:0},desired,ground,[],[],[],0.72,8,0.32,0.016),0.3,'invalid coordinates must retain the last finite collision result');
 });
 
 test('three outfit save slots persist and restore validated appearance selections', () => {

@@ -72,7 +72,7 @@ These foundations are not a claim that the game is finished. The remaining roadm
 - [x] Character customization, presets, outfit slots, and animation preview foundation.
 - [ ] Tune acceleration, deceleration, turning, jump/fall response, slope handling, and ground contact.
 - [x] Add bounded ground acceleration/deceleration and slope-aware movement steps while preserving camera-relative input, sprint, dodge, swimming, and collision fallback.
-- [x] Make camera collision, terrain clipping, indoor framing, and target tracking reliable with a bounded terrain-sampled camera boom, nearby resource/building obstruction checks, smoothed distance recovery, and cave-room wall/ceiling constraints.
+- [x] Make camera collision, terrain clipping, indoor framing, and target tracking reliable with a bounded terrain-sampled camera boom, nearby resource/building obstruction checks, a cached 10 Hz sweep with movement-triggered refresh for low-end devices, smoothed distance recovery, and cave-room wall/ceiling constraints.
 - [ ] Complete a consistent player animation set: idle, walk, run, sprint, jump, fall, land, swim, gather, interact, dodge, hit, death, and weapon attacks.
 - [ ] Blend animation states smoothly and prevent foot sliding, snapping, and stuck poses.
 - [ ] Add readable weapon classes with distinct reach, speed, impact, stamina cost, and attack patterns.

@@ -5394,6 +5394,23 @@ function cameraBoomLimit(target,desired,groundAt,resources,wallList,fireList,cle
   }
   return clamp(limit,0,1);
 }
+var cameraSweepCache={valid:false,elapsed:1,limit:1,tx:0,ty:0,tz:0,dx:0,dy:0,dz:0};
+function cachedCameraBoomLimit(target,desired,groundAt,resources,wallList,fireList,clearance,samples,radius,dt){
+  var cache=cameraSweepCache;
+  if(!target||!desired||!isFinite(target.x)||!isFinite(target.y)||!isFinite(target.z)||!isFinite(desired.x)||!isFinite(desired.y)||!isFinite(desired.z))return cache.valid?cache.limit:1;
+  cache.elapsed+=clamp(isFinite(dt)?dt:0,0,0.05);
+  var tx=target.x-cache.tx,ty=target.y-cache.ty,tz=target.z-cache.tz;
+  var dx=desired.x-cache.dx,dy=desired.y-cache.dy,dz=desired.z-cache.dz;
+  var targetMoved=tx*tx+ty*ty+tz*tz>0.25;
+  var desiredMoved=dx*dx+dy*dy+dz*dz>0.36;
+  if(!cache.valid||cache.elapsed>=0.1||targetMoved||desiredMoved){
+    cache.limit=cameraBoomLimit(target,desired,groundAt,resources,wallList,fireList,clearance,samples,radius);
+    cache.tx=target.x;cache.ty=target.y;cache.tz=target.z;
+    cache.dx=desired.x;cache.dy=desired.y;cache.dz=desired.z;
+    cache.elapsed=0;cache.valid=true;
+  }
+  return cache.limit;
+}
 function constrainCameraToCave(desired,cave,margin,out){
   out=out||desired;
   var m=clamp(isFinite(margin)?margin:0.7,0.35,1.15);
@@ -5433,7 +5450,7 @@ function updateCamera(dt){
     var caveScale=safeDistance>0.0001?cam.currentDist/safeDistance:0;
     camera.position.set(tx+caveX*caveScale,ty+caveY*caveScale,tz+caveZ*caveScale);
   }else{
-    var limit=cameraBoomLimit(cameraTargetScratch,cameraDesiredScratch,heightAt,res,walls,fires,0.72,8,0.32);
+    var limit=cachedCameraBoomLimit(cameraTargetScratch,cameraDesiredScratch,heightAt,res,walls,fires,0.72,8,0.32,dt);
     safeDistance=dist*limit;
     if(!isFinite(cam.currentDist))cam.currentDist=safeDistance;
     if(safeDistance<cam.currentDist)cam.currentDist=safeDistance;
