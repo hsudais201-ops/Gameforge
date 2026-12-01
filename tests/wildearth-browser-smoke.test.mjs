@@ -187,7 +187,9 @@ test('browser gameplay smoke: create, craft, persist workbench, save, return, re
     console.log('[browser smoke] first inventory slot selected');
     const selectedMaterialClass = await page.locator('#bagHotbar [data-slot="0"]').getAttribute('class');
     assert.ok((selectedMaterialClass || '').split(' ').includes('mv'), 'select the material while the inventory tab is visible');
-    await page.locator('[data-bag-tab="crafting"]').click({ timeout: 10000 });
+    const craftingTab = page.locator('[data-bag-tab="crafting"]');
+    await craftingTab.scrollIntoViewIfNeeded();
+    await craftingTab.click({ timeout: 10000 });
     console.log('[browser smoke] crafting tab opened');
     await page.locator('#benchGrid [data-benchcell="0"]').click({ timeout: 10000 });
     console.log('[browser smoke] workbench cell selected');
