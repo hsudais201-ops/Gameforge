@@ -3557,7 +3557,11 @@ $('createWorld').addEventListener('click',function(){
 
 /* ---------- input ---------- */
 var keys={},held={gather:false,sprint:false},joy={x:0,y:0},gamepadMove={x:0,y:0,connected:false},gamepadButtons=[];
-var cam={yaw:0,pitch:0.45,dist:9};
+var cam={yaw:0,pitch:0.45,dist:9,currentDist:9};
+if(window.__dbg){
+  window.__dbg.cam=cam;window.__dbg.camera=camera;window.__dbg.resources=res;window.__dbg.updateCamera=updateCamera;
+  window.__dbg.getCameraState=function(){return {x:camera.position.x,y:camera.position.y,z:camera.position.z,distance:cam.currentDist,groundY:caveMode&&activeCave?activeCave.floorY:heightAt(camera.position.x,camera.position.z),inCave:caveMode};};
+}
 function readGamepad(dt){
   gamepadMove.x=0;gamepadMove.y=0;gamepadMove.connected=false;
   if(!navigator.getGamepads||menuOpen||bagOpen||!$('settingsPanel').hidden)return;
@@ -5288,16 +5292,145 @@ function updateHud(){
   }else{te.hidden=true;te.classList.remove('ready');}
 }
 
+/* Bounded third-person camera boom collision. These helpers are allocation-free. */
+function cameraSegmentCircleLimit(target,desired,cx,cz,radius,baseY,height){
+  var dx=desired.x-target.x,dz=desired.z-target.z,lengthSq=dx*dx+dz*dz;
+  if(!isFinite(lengthSq)||lengthSq<0.0001||!isFinite(radius)||radius<=0)return 1;
+  var fx=target.x-cx,fz=target.z-cz,b=2*(fx*dx+fz*dz),c=fx*fx+fz*fz-radius*radius,disc=b*b-4*lengthSq*c;
+  if(disc<0)return 1;
+  var root=Math.sqrt(disc),enter=(-b-root)/(2*lengthSq),exit=(-b+root)/(2*lengthSq);
+  if(exit<0||enter>1)return 1;
+  var low=baseY-0.2,high=baseY+Math.max(0.2,height),dy=desired.y-target.y;
+  if(Math.abs(dy)<0.0001){if(target.y<low||target.y>high)return 1;}
+  else{
+    var y0=(low-target.y)/dy,y1=(high-target.y)/dy;
+    if(y0>y1){var swap=y0;y0=y1;y1=swap;}
+    enter=Math.max(enter,y0,0);exit=Math.min(exit,y1,1);
+    if(enter>exit)return 1;
+  }
+  return Math.max(0,enter-0.035);
+}
+function cameraSegmentBoxLimit(target,desired,minX,maxX,minZ,maxZ,baseY,height,radius){
+  var dx=desired.x-target.x,dz=desired.z-target.z,enter=0,exit=1;
+  minX-=radius;maxX+=radius;minZ-=radius;maxZ+=radius;
+  if(Math.abs(dx)<0.000001){if(target.x<minX||target.x>maxX)return 1;}
+  else{
+    var x0=(minX-target.x)/dx,x1=(maxX-target.x)/dx;
+    if(x0>x1){var sx=x0;x0=x1;x1=sx;}
+    enter=Math.max(enter,x0);exit=Math.min(exit,x1);
+  }
+  if(Math.abs(dz)<0.000001){if(target.z<minZ||target.z>maxZ)return 1;}
+  else{
+    var z0=(minZ-target.z)/dz,z1=(maxZ-target.z)/dz;
+    if(z0>z1){var sz=z0;z0=z1;z1=sz;}
+    enter=Math.max(enter,z0);exit=Math.min(exit,z1);
+  }
+  if(exit<enter||exit<0||enter>1)return 1;
+  var dy=desired.y-target.y,low=baseY-0.18,high=baseY+Math.max(0.2,height);
+  if(Math.abs(dy)<0.0001){if(target.y<low||target.y>high)return 1;}
+  else{
+    var y0=(low-target.y)/dy,y1=(high-target.y)/dy;
+    if(y0>y1){var sy=y0;y0=y1;y1=sy;}
+    enter=Math.max(enter,y0,0);exit=Math.min(exit,y1,1);
+    if(enter>exit)return 1;
+  }
+  return Math.max(0,enter-0.035);
+}
+function cameraTerrainLimit(target,desired,groundAt,clearance,samples){
+  if(typeof groundAt!=='function')return 1;
+  var dx=desired.x-target.x,dy=desired.y-target.y,dz=desired.z-target.z;
+  var count=clamp(Math.floor(Number(samples)||12),4,16),lastSafe=0,clear=Math.max(0.2,Number(clearance)||0.72);
+  for(var i=1;i<=count;i++){
+    var t=i/count,x=target.x+dx*t,z=target.z+dz*t,y=target.y+dy*t,ground=groundAt(x,z);
+    if(!isFinite(ground)||y>=ground+clear){lastSafe=t;continue;}
+    var low=lastSafe,high=t;
+    for(var j=0;j<5;j++){
+      var mid=(low+high)*0.5,mx=target.x+dx*mid,mz=target.z+dz*mid,my=target.y+dy*mid,mh=groundAt(mx,mz);
+      if(!isFinite(mh)||my>=mh+clear)low=mid;else high=mid;
+    }
+    return clamp(low-0.012,0,1);
+  }
+  return 1;
+}
+function cameraBoomLimit(target,desired,groundAt,resources,wallList,fireList,clearance,samples,radius){
+  var limit=cameraTerrainLimit(target,desired,groundAt,clearance,samples),camRadius=Math.max(0.12,Number(radius)||0.32);
+  for(var i=0;i<(resources||[]).length;i++){
+    var r=resources[i];
+    if(!r||r.dead>0||r.streamOn===false||!(r.rad>0))continue;
+    var base=isFinite(r.y)?r.y:(groundAt?groundAt(r.x,r.z):0),scale=isFinite(r.s)&&r.s>0?r.s:1;
+    if(r.type==='tree'){
+      limit=Math.min(limit,cameraSegmentCircleLimit(target,desired,r.x,r.z,r.rad+camRadius,base,5.4*scale));
+      limit=Math.min(limit,cameraSegmentCircleLimit(target,desired,r.x,r.z,Math.max(r.rad,2.25*scale)+camRadius,base+1.4*scale,7.2*scale));
+    }else if(r.type==='rock'||r.type==='ore'){
+      var obstacleHeight=(r.type==='rock'?2.5:3.5)*scale;
+      limit=Math.min(limit,cameraSegmentCircleLimit(target,desired,r.x,r.z,r.rad+camRadius,base,obstacleHeight));
+    }
+    if(limit<=0.005)return 0;
+  }
+  for(var w=0;w<(wallList||[]).length;w++){
+    var wall=wallList[w];if(!wall)continue;
+    var minX,maxX,minZ,maxZ,baseY,height;
+    if(wall.t==='wall'||wall.t==='stone'){
+      minX=wall.x-1.53;maxX=wall.x+1.53;minZ=wall.z-0.2;maxZ=wall.z+0.2;baseY=wall.y-0.52;height=3.05;
+    }else if(wall.t==='door'||wall.t==='gate'){
+      if(wall.open)continue;
+      minX=wall.x-1.38;maxX=wall.x+1.38;minZ=wall.z-0.22;maxZ=wall.z+0.22;baseY=wall.y+0.05;height=2.9;
+    }else continue;
+    limit=Math.min(limit,cameraSegmentBoxLimit(target,desired,minX,maxX,minZ,maxZ,baseY,height,camRadius));
+    if(limit<=0.005)return 0;
+  }
+  for(var f=0;f<(fireList||[]).length;f++){
+    var fire=fireList[f];if(!fire)continue;
+    var torch=fire.t==='torch',fireRadius=(torch?0.38:0.92)+camRadius,fireHeight=torch?2.5:1.85;
+    limit=Math.min(limit,cameraSegmentCircleLimit(target,desired,fire.x,fire.z,fireRadius,isFinite(fire.y)?fire.y:0,fireHeight));
+    if(limit<=0.005)return 0;
+  }
+  return clamp(limit,0,1);
+}
+function constrainCameraToCave(desired,cave,margin,out){
+  out=out||desired;
+  var m=clamp(isFinite(margin)?margin:0.7,0.35,1.15);
+  out.x=clamp(desired.x,cave.x-8+m,cave.x+8-m);
+  out.y=clamp(desired.y,cave.floorY+m,cave.floorY+7-m);
+  out.z=clamp(desired.z,cave.z-6.5+m,cave.z+6.5-m);
+  return out;
+}
+function approachCameraDistance(current,target,dt){
+  if(!isFinite(current))return Math.max(0,Number(target)||0);
+  if(!isFinite(target))return current;
+  var elapsed=clamp(Number(dt)||0,0,0.05),rate=target<current?22:7;
+  return current+(target-current)*(1-Math.exp(-rate*elapsed));
+}
+var cameraTargetScratch={x:0,y:0,z:0},cameraDesiredScratch={x:0,y:0,z:0};
+
 /* ---------- camera + floating text ---------- */
-function updateCamera(){
+function updateCamera(dt){
   var previewActive=menuOpen&&!$('mainMenu').hidden;if(previewActive&&previewPrefs.turntable)cam.yaw+=0.004;
   playerPreviewLight.visible=previewActive&&previewPrefs.lighting;playerPreviewLight.position.set(P.x+3.2,P.y+4.2,P.z+3.8);
   var underwater=!!P.swimming,cp=Math.cos(cam.pitch),sp2=Math.sin(cam.pitch);
   var tx=P.x,ty=P.y+(underwater?1.25:1.7),tz=P.z,dist=underwater?Math.min(cam.dist,7.2):cam.dist;
-  var px=tx+Math.sin(cam.yaw)*cp*dist,pz=tz+Math.cos(cam.yaw)*cp*dist,py=ty+sp2*dist;
-  var ground=heightAt(px,pz)+0.65;
-  if(py<ground)py=ground;
-  camera.position.set(px,py,pz);camera.lookAt(tx,ty,tz);
+  var dirX=Math.sin(cam.yaw)*cp,dirY=sp2,dirZ=Math.cos(cam.yaw)*cp;
+  cameraTargetScratch.x=tx;cameraTargetScratch.y=ty;cameraTargetScratch.z=tz;
+  cameraDesiredScratch.x=tx+dirX*dist;cameraDesiredScratch.y=ty+dirY*dist;cameraDesiredScratch.z=tz+dirZ*dist;
+  var safeDistance;
+  if(caveMode&&activeCave){
+    constrainCameraToCave(cameraDesiredScratch,activeCave,0.72,cameraDesiredScratch);
+    var caveX=cameraDesiredScratch.x-tx,caveY=cameraDesiredScratch.y-ty,caveZ=cameraDesiredScratch.z-tz;
+    safeDistance=Math.hypot(caveX,caveY,caveZ);
+    if(!isFinite(cam.currentDist))cam.currentDist=safeDistance;
+    if(safeDistance<cam.currentDist)cam.currentDist=safeDistance;
+    else cam.currentDist=approachCameraDistance(cam.currentDist,safeDistance,dt);
+    var caveScale=safeDistance>0.0001?cam.currentDist/safeDistance:0;
+    camera.position.set(tx+caveX*caveScale,ty+caveY*caveScale,tz+caveZ*caveScale);
+  }else{
+    var limit=cameraBoomLimit(cameraTargetScratch,cameraDesiredScratch,heightAt,res,walls,fires,0.72,12,0.32);
+    safeDistance=dist*limit;
+    if(!isFinite(cam.currentDist))cam.currentDist=safeDistance;
+    if(safeDistance<cam.currentDist)cam.currentDist=safeDistance;
+    else cam.currentDist=approachCameraDistance(cam.currentDist,safeDistance,dt);
+    camera.position.set(tx+dirX*cam.currentDist,ty+dirY*cam.currentDist,tz+dirZ*cam.currentDist);
+  }
+  camera.lookAt(tx,ty,tz);
   var tint=$('underwaterTint');if(tint)tint.classList.toggle('active',underwater);
   stars.position.copy(camera.position);
 }
@@ -5338,7 +5471,7 @@ function frame(now){
   var frameStage='simulation';
   try{
     var dt=Math.min(0.05,(now-last)/1000);last=now;
-    var perfStart=performance.now();animateWater(dt);if(!menuOpen)update(dt);updateCamera();if(menuOpen)updateCharacterPreview(dt);if(!menuOpen)updateFloats(dt);var updateCost=performance.now()-perfStart;
+    var perfStart=performance.now();animateWater(dt);if(!menuOpen)update(dt);updateCamera(dt);if(menuOpen)updateCharacterPreview(dt);if(!menuOpen)updateFloats(dt);var updateCost=performance.now()-perfStart;
     frameStage='render';
     var renderStart=performance.now();renderer.render(scene,camera);var renderCost=performance.now()-renderStart;
     frameStage='performance';

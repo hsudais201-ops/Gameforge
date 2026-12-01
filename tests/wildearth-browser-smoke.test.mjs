@@ -154,6 +154,25 @@ test('browser gameplay smoke: create, craft, persist workbench, save, return, re
     const settledMotion = await page.evaluate(() => ({ speed:window.__dbg.P.speed, vx:window.__dbg.motion.x, vz:window.__dbg.motion.z }));
     assert.ok(settledMotion.speed<0.03&&Math.hypot(settledMotion.vx,settledMotion.vz)<0.05,'released movement must settle to rest');
 
+    const cameraCollision = await page.evaluate(() => {
+      const debug = window.__dbg;
+      const cam = debug.cam;
+      const original = { yaw:cam.yaw, pitch:cam.pitch, dist:cam.dist, currentDist:cam.currentDist };
+      const blocker = { type:'tree', kind:'pine', x:debug.P.x, z:debug.P.z+4, y:debug.P.y, rad:1.2, s:1, dead:0 };
+      debug.resources.push(blocker);
+      try {
+        cam.yaw=0;cam.pitch=0.45;cam.dist=12;cam.currentDist=12;
+        debug.updateCamera(0.05);
+        return debug.getCameraState();
+      } finally {
+        debug.resources.pop();
+        Object.assign(cam,original);
+        debug.updateCamera(0.05);
+      }
+    });
+    assert.ok(cameraCollision.distance<6,'the real browser camera must retract before a tree canopy: '+JSON.stringify(cameraCollision));
+    assert.ok(cameraCollision.y>=cameraCollision.groundY+0.7,'the real browser camera must stay above sampled terrain: '+JSON.stringify(cameraCollision));
+
     await page.locator('#bBag').click();
     await page.locator('#bag').waitFor({ state: 'visible' });
     await page.locator('#bagHotbar [data-slot="0"]').click();

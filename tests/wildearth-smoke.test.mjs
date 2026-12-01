@@ -489,6 +489,48 @@ test('swimming adjusts third-person camera framing and enables underwater visual
 });
 
 
+test('third-person camera boom avoids terrain, resource canopies, closed walls, and fires', () => {
+  const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+  const source=[
+    extractGameFunction('cameraSegmentCircleLimit'),
+    extractGameFunction('cameraSegmentBoxLimit'),
+    extractGameFunction('cameraTerrainLimit'),
+    extractGameFunction('cameraBoomLimit')
+  ].join('\n');
+  const system=new Function('clamp',source+';return {cameraSegmentCircleLimit,cameraSegmentBoxLimit,cameraTerrainLimit,cameraBoomLimit};')(clamp);
+  const target={x:0,y:2,z:0},desired={x:0,y:6,z:10};
+  const tree={type:'tree',x:0,z:5,y:0,rad:1.2,s:1,dead:0};
+  const treeLimit=system.cameraBoomLimit(target,desired,()=>0,[tree],[],[],0.72,12,0.32);
+  assert.ok(treeLimit>0&&treeLimit<0.5,'tree trunk and canopy should shorten the camera boom');
+  const aboveTree=system.cameraSegmentCircleLimit({x:0,y:12,z:0},{x:0,y:14,z:10},0,5,2.6,0,8);
+  assert.equal(aboveTree,1,'objects below the camera ray must not block it');
+  const ridge=system.cameraTerrainLimit({x:0,y:2,z:0},{x:0,y:3,z:10},(x,z)=>z>4?5:0,0.72,12);
+  assert.ok(ridge>0&&ridge<0.5,'the boom must stop before a terrain ridge');
+  assert.equal(system.cameraTerrainLimit(target,desired,()=>0,0.72,12),1,'flat safe terrain must retain the requested distance');
+  const wall=system.cameraBoomLimit({x:0,y:1.7,z:0},{x:0,y:2.4,z:10},()=>0,[],[{x:0,z:5,y:0,t:'wall',open:false}],[],0.72,12,0.32);
+  assert.ok(wall<0.5,'closed building walls must block the camera');
+  const openDoor=system.cameraBoomLimit({x:0,y:1.7,z:0},{x:0,y:2.4,z:10},()=>0,[],[{x:0,z:5,y:0,t:'door',open:true}],[],0.72,12,0.32);
+  assert.equal(openDoor,1,'open doors must not obstruct the camera');
+  const fire=system.cameraBoomLimit({x:0,y:0.8,z:0},{x:0,y:1.2,z:10},()=>0,[],[],[{x:0,z:5,y:0,t:'fire'}],0.72,12,0.32);
+  assert.ok(fire<0.5,'campfires must be included in the camera collision sweep');
+});
+
+test('cave camera stays inside the room and camera distance recovers smoothly', () => {
+  const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+  const constrain=new Function('clamp',extractGameFunction('constrainCameraToCave')+';return constrainCameraToCave;')(clamp);
+  const out={x:0,y:0,z:0};
+  const point=constrain({x:40,y:20,z:-40},{x:0,z:0,floorY:-18},0.7,out);
+  assert.deepEqual(point,{x:7.3,y:-11.7,z:-5.8},'camera must remain inside cave side walls and below the ceiling');
+  const approach=new Function('clamp',extractGameFunction('approachCameraDistance')+';return approachCameraDistance;')(clamp);
+  const recovered=approach(3,9,0.05);
+  assert.ok(recovered>3&&recovered<9,'camera should ease back toward its requested distance');
+  assert.equal(approach(3,9,0),3,'zero elapsed time must not move the camera');
+  assert.equal(approach(NaN,5,0.05),5,'invalid camera distance must recover to a finite target');
+  assert.ok(gameScript.includes('camera.lookAt(tx,ty,tz)'),'camera tracking must keep the player as its live target');
+  assert.ok(gameScript.includes('cameraBoomLimit(cameraTargetScratch,cameraDesiredScratch,heightAt,res,walls,fires,0.72,12,0.32)'));
+  assert.ok(gameScript.includes('constrainCameraToCave(cameraDesiredScratch,activeCave,0.72,cameraDesiredScratch)'));
+});
+
 test('three outfit save slots persist and restore validated appearance selections', () => {
   for (const id of ['outfitSlot', 'saveOutfitSlot', 'loadOutfitSlot']) assert.match(html, new RegExp('id="' + id + '"'));
   for (const marker of ['mfwilds3d_outfit_slots_v1', 'function readCurrentOutfit()', 'function validSelectValue(', 'function normalizeOutfitRecord(look)', 'function normalizeOutfitSlots(value)', 'function readOutfitSlots()', 'writePreferenceObject(OUTFIT_SLOTS_KEY,all,4096)', "$(id).dispatchEvent(new Event('change'))", "applyCharacterStyle(look.character)"]) {
