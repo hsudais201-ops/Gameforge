@@ -81,6 +81,7 @@ test('browser gameplay smoke: create, craft, persist workbench, save, return, re
 
     const url = 'http://127.0.0.1:' + address.port + '/wildearth3d.html#craft';
     await page.goto(url, { waitUntil: 'domcontentloaded' });
+    console.log('[browser smoke] document loaded');
     await page.locator('#mainMenu').waitFor({ state: 'visible' });
     await page.waitForFunction(() =>
       document.getElementById('worldSeedInfo')?.textContent.includes('World seed:')
@@ -93,6 +94,7 @@ test('browser gameplay smoke: create, craft, persist workbench, save, return, re
       assert.deepEqual(pageErrors, [], stage + ': uncaught browser errors');
     };
     await assertHealthy('initial menu');
+    console.log('[browser smoke] menu and WebGL ready');
 
     const webglVersion = await page.locator('#c').evaluate(canvas => {
       const gl = canvas.getContext('webgl2') || canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
@@ -127,9 +129,11 @@ test('browser gameplay smoke: create, craft, persist workbench, save, return, re
     }, worldId);
     assert.equal(worldRecord?.seed, 424242, 'created world seed must persist in the world list');
     await assertHealthy('created world menu');
+    console.log('[browser smoke] seeded world created');
 
     await page.locator('#playSelected').click();
     await page.locator('#mainMenu').waitFor({ state: 'hidden' });
+    console.log('[browser smoke] gameplay entered');
     await page.waitForTimeout(180);
     const startPosition = await page.evaluate(() => ({ x:window.__dbg.P.x, z:window.__dbg.P.z }));
     await page.keyboard.down('w');
@@ -153,6 +157,7 @@ test('browser gameplay smoke: create, craft, persist workbench, save, return, re
     }, null, { polling:100, timeout:20_000 });
     const settledMotion = await page.evaluate(() => ({ speed:window.__dbg.P.speed, vx:window.__dbg.motion.x, vz:window.__dbg.motion.z }));
     assert.ok(settledMotion.speed<0.03&&Math.hypot(settledMotion.vx,settledMotion.vz)<0.05,'released movement must settle to rest');
+    console.log('[browser smoke] movement validated');
 
     const cameraCollision = await page.evaluate(() => {
       const debug = window.__dbg;
@@ -172,6 +177,7 @@ test('browser gameplay smoke: create, craft, persist workbench, save, return, re
     });
     assert.ok(cameraCollision.distance<6,'the real browser camera must retract before a tree canopy: '+JSON.stringify(cameraCollision));
     assert.ok(cameraCollision.y>=cameraCollision.groundY+0.7,'the real browser camera must stay above sampled terrain: '+JSON.stringify(cameraCollision));
+    console.log('[browser smoke] camera collision validated');
 
     await page.locator('#bBag').click();
     await page.locator('#bag').waitFor({ state: 'visible' });

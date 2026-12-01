@@ -500,8 +500,10 @@ test('third-person camera boom avoids terrain, resource canopies, closed walls, 
   const system=new Function('clamp',source+';return {cameraSegmentCircleLimit,cameraSegmentBoxLimit,cameraTerrainLimit,cameraBoomLimit};')(clamp);
   const target={x:0,y:2,z:0},desired={x:0,y:6,z:10};
   const tree={type:'tree',x:0,z:5,y:0,rad:1.2,s:1,dead:0};
-  const treeLimit=system.cameraBoomLimit(target,desired,()=>0,[tree],[],[],0.72,12,0.32);
+  const treeLimit=system.cameraBoomLimit(target,desired,()=>0,[tree],[],[],0.72,8,0.32);
   assert.ok(treeLimit>0&&treeLimit<0.5,'tree trunk and canopy should shorten the camera boom');
+  const distantTree={type:'tree',x:80,z:80,y:0,rad:1,s:1,dead:0};
+  assert.equal(system.cameraBoomLimit(target,desired,()=>0,[distantTree],[],[],0.72,8,0.32),1,'distant streamed trees must be rejected by the cheap camera broad phase');
   const aboveTree=system.cameraSegmentCircleLimit({x:0,y:12,z:0},{x:0,y:14,z:10},0,5,2.6,0,8);
   assert.equal(aboveTree,1,'objects below the camera ray must not block it');
   const ridge=system.cameraTerrainLimit({x:0,y:2,z:0},{x:0,y:3,z:10},(x,z)=>z>4?5:0,0.72,12);
@@ -527,7 +529,7 @@ test('cave camera stays inside the room and camera distance recovers smoothly', 
   assert.equal(approach(3,9,0),3,'zero elapsed time must not move the camera');
   assert.equal(approach(NaN,5,0.05),5,'invalid camera distance must recover to a finite target');
   assert.ok(gameScript.includes('camera.lookAt(tx,ty,tz)'),'camera tracking must keep the player as its live target');
-  assert.ok(gameScript.includes('cameraBoomLimit(cameraTargetScratch,cameraDesiredScratch,heightAt,res,walls,fires,0.72,12,0.32)'));
+  assert.ok(gameScript.includes('cameraBoomLimit(cameraTargetScratch,cameraDesiredScratch,heightAt,res,walls,fires,0.72,8,0.32)'));
   assert.ok(gameScript.includes('constrainCameraToCave(cameraDesiredScratch,activeCave,0.72,cameraDesiredScratch)'));
 });
 

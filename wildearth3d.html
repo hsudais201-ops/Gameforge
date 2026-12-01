@@ -5354,10 +5354,14 @@ function cameraTerrainLimit(target,desired,groundAt,clearance,samples){
 }
 function cameraBoomLimit(target,desired,groundAt,resources,wallList,fireList,clearance,samples,radius){
   var limit=cameraTerrainLimit(target,desired,groundAt,clearance,samples),camRadius=Math.max(0.12,Number(radius)||0.32);
+  if(limit<=0.005)return 0;
+  var minX=Math.min(target.x,desired.x),maxX=Math.max(target.x,desired.x),minZ=Math.min(target.z,desired.z),maxZ=Math.max(target.z,desired.z);
   for(var i=0;i<(resources||[]).length;i++){
     var r=resources[i];
     if(!r||r.dead>0||r.streamOn===false||!(r.rad>0))continue;
-    var base=isFinite(r.y)?r.y:(groundAt?groundAt(r.x,r.z):0),scale=isFinite(r.s)&&r.s>0?r.s:1;
+    var scale=isFinite(r.s)&&r.s>0?r.s:1,coarseRadius=(r.type==='tree'?2.6*scale:r.rad)+camRadius;
+    if(r.x<minX-coarseRadius||r.x>maxX+coarseRadius||r.z<minZ-coarseRadius||r.z>maxZ+coarseRadius)continue;
+    var base=isFinite(r.y)?r.y:(groundAt?groundAt(r.x,r.z):0);
     if(r.type==='tree'){
       limit=Math.min(limit,cameraSegmentCircleLimit(target,desired,r.x,r.z,r.rad+camRadius,base,5.4*scale));
       limit=Math.min(limit,cameraSegmentCircleLimit(target,desired,r.x,r.z,Math.max(r.rad,2.25*scale)+camRadius,base+1.4*scale,7.2*scale));
@@ -5369,20 +5373,23 @@ function cameraBoomLimit(target,desired,groundAt,resources,wallList,fireList,cle
   }
   for(var w=0;w<(wallList||[]).length;w++){
     var wall=wallList[w];if(!wall)continue;
-    var minX,maxX,minZ,maxZ,baseY,height;
+    var minBoxX,maxBoxX,minBoxZ,maxBoxZ,baseY,height;
     if(wall.t==='wall'||wall.t==='stone'){
-      minX=wall.x-1.53;maxX=wall.x+1.53;minZ=wall.z-0.2;maxZ=wall.z+0.2;baseY=wall.y-0.52;height=3.05;
+      if(wall.x+1.53+camRadius<minX||wall.x-1.53-camRadius>maxX||wall.z+0.2+camRadius<minZ||wall.z-0.2-camRadius>maxZ)continue;
+      minBoxX=wall.x-1.53;maxBoxX=wall.x+1.53;minBoxZ=wall.z-0.2;maxBoxZ=wall.z+0.2;baseY=wall.y-0.52;height=3.05;
     }else if(wall.t==='door'||wall.t==='gate'){
       if(wall.open)continue;
-      minX=wall.x-1.38;maxX=wall.x+1.38;minZ=wall.z-0.22;maxZ=wall.z+0.22;baseY=wall.y+0.05;height=2.9;
+      if(wall.x+1.38+camRadius<minX||wall.x-1.38-camRadius>maxX||wall.z+0.22+camRadius<minZ||wall.z-0.22-camRadius>maxZ)continue;
+      minBoxX=wall.x-1.38;maxBoxX=wall.x+1.38;minBoxZ=wall.z-0.22;maxBoxZ=wall.z+0.22;baseY=wall.y+0.05;height=2.9;
     }else continue;
-    limit=Math.min(limit,cameraSegmentBoxLimit(target,desired,minX,maxX,minZ,maxZ,baseY,height,camRadius));
+    limit=Math.min(limit,cameraSegmentBoxLimit(target,desired,minBoxX,maxBoxX,minBoxZ,maxBoxZ,baseY,height,camRadius));
     if(limit<=0.005)return 0;
   }
   for(var f=0;f<(fireList||[]).length;f++){
     var fire=fireList[f];if(!fire)continue;
-    var torch=fire.t==='torch',fireRadius=(torch?0.38:0.92)+camRadius,fireHeight=torch?2.5:1.85;
-    limit=Math.min(limit,cameraSegmentCircleLimit(target,desired,fire.x,fire.z,fireRadius,isFinite(fire.y)?fire.y:0,fireHeight));
+    var torch=fire.t==='torch',fireRadius=(torch?0.38:0.92)+camRadius;
+    if(fire.x<minX-fireRadius||fire.x>maxX+fireRadius||fire.z<minZ-fireRadius||fire.z>maxZ+fireRadius)continue;
+    limit=Math.min(limit,cameraSegmentCircleLimit(target,desired,fire.x,fire.z,fireRadius,isFinite(fire.y)?fire.y:0,torch?2.5:1.85));
     if(limit<=0.005)return 0;
   }
   return clamp(limit,0,1);
@@ -5413,7 +5420,10 @@ function updateCamera(dt){
   cameraTargetScratch.x=tx;cameraTargetScratch.y=ty;cameraTargetScratch.z=tz;
   cameraDesiredScratch.x=tx+dirX*dist;cameraDesiredScratch.y=ty+dirY*dist;cameraDesiredScratch.z=tz+dirZ*dist;
   var safeDistance;
-  if(caveMode&&activeCave){
+  if(previewActive){
+    cam.currentDist=dist;
+    camera.position.set(tx+dirX*dist,ty+dirY*dist,tz+dirZ*dist);
+  }else if(caveMode&&activeCave){
     constrainCameraToCave(cameraDesiredScratch,activeCave,0.72,cameraDesiredScratch);
     var caveX=cameraDesiredScratch.x-tx,caveY=cameraDesiredScratch.y-ty,caveZ=cameraDesiredScratch.z-tz;
     safeDistance=Math.hypot(caveX,caveY,caveZ);
@@ -5423,7 +5433,7 @@ function updateCamera(dt){
     var caveScale=safeDistance>0.0001?cam.currentDist/safeDistance:0;
     camera.position.set(tx+caveX*caveScale,ty+caveY*caveScale,tz+caveZ*caveScale);
   }else{
-    var limit=cameraBoomLimit(cameraTargetScratch,cameraDesiredScratch,heightAt,res,walls,fires,0.72,12,0.32);
+    var limit=cameraBoomLimit(cameraTargetScratch,cameraDesiredScratch,heightAt,res,walls,fires,0.72,8,0.32);
     safeDistance=dist*limit;
     if(!isFinite(cam.currentDist))cam.currentDist=safeDistance;
     if(safeDistance<cam.currentDist)cam.currentDist=safeDistance;
