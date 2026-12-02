@@ -1025,8 +1025,8 @@ test('swimming starts only when the water reaches the player head and shallow wa
 
 test('underwater tint follows head-submersion swimming state and swim animation has a dedicated stroke', () => {
   assert.ok(gameScript.includes('var underwater=!!P.swimming'));
-  assert.ok(gameScript.includes('player.legL.rotation.x=0.62+Math.sin(phase*1.7)*0.22'));
-  assert.ok(gameScript.includes('player.armL.rotation.x=-1.05+Math.sin(phase)*0.38'));
+  assert.ok(gameScript.includes('legL=0.62+Math.sin(swimPhase)*0.22'),'swimming pose must retain the dedicated leg stroke');
+  assert.ok(gameScript.includes('armL=-1.05+Math.sin(phase)*0.38'),'swimming pose must retain the dedicated arm stroke');
   assert.ok(gameScript.includes('P.y+=(swimFloatHeight(waterSurface)-P.y)*Math.min(1,dt*4.2)'));
   assert.ok(gameScript.includes('else if(!caveMode&&waterColumn>0.35)P.wetness=Math.min(100,P.wetness+dt*(P.swimming?18:5))'));
 });
