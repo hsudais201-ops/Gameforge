@@ -4268,7 +4268,7 @@ function applyWraithStatus(mob){
   else if(mob.kind==='emberwisp'){emberBurnTimer=Math.max(emberBurnTimer,3.2*(equippedArmor==='emberarmor'?0.35:1));emberBurnTick=0.25;pop(P.x,P.y+2.1,P.z,equippedArmor==='emberarmor'?'Burn resisted':'Burning','#ff9b59');}
 }
 function update(dt){
-  if(dead){respawnTimer=Math.max(0,respawnTimer-dt);var secs=Math.ceil(respawnTimer);$("deathCountdown").textContent=respawnTimer>0?"Respawning in "+secs+" second"+(secs===1?"":"s")+"…":"Ready to return";if(respawnTimer<=0)finishRespawn();return;}
+  if(dead){respawnTimer=Math.max(0,respawnTimer-dt);var secs=Math.ceil(respawnTimer);$("deathCountdown").textContent=respawnTimer>0?"Respawning in "+secs+" second"+(secs===1?"":"s")+"…":"Ready to return";if(respawnTimer<=0)finishRespawn();animPlayer(dt);return;}
   clock+=dt;flick+=dt;
   autosaveElapsed+=dt;
   if(autosaveElapsed>=10){
@@ -4895,7 +4895,7 @@ function update(dt){
 
 function beginDeath(){
   if(dead)return;
-  dead=true;respawnTimer=5;deathSpawnChoice=beds.length?'bed':'base';
+  dead=true;respawnTimer=5;deathSpawnChoice=beds.length?'bed':'base';playerAnimState.hitTimer=0;
   P.hp=0;P.stamina=100;P.sprinting=false;held.sprint=false;$('bSprint').setAttribute('aria-pressed','false');
   Object.keys(keys).forEach(function(k){keys[k]=false});joy.x=0;joy.y=0;held.gather=false;
   if(bagOpen){bagOpen=false;$('bag').hidden=true;}
@@ -4958,57 +4958,113 @@ function animCreature(c,dt){
   m.head.rotation.y=lookWave*(0.025+curiosity*0.075)*(c.state==='alert'?0.25:1);
   m.head.rotation.z=Math.sin(clock*0.52+(c.personalityPhase||0))*0.018+(c.state==='alert'?0.025:0)+gait.headSway+mood.headTilt;
 }
+var playerAnimState={hitTimer:0,deathBlend:0,mode:'idle'};
+var playerPoseScratch={};
+function blendPlayerRotation(part,x,y,z,alpha){
+  alpha=clamp(isFinite(alpha)?alpha:0,0,1);
+  part.x+=(x-part.x)*alpha;part.y+=(y-part.y)*alpha;part.z+=(z-part.z)*alpha;
+}
+function computePlayerAnimationPose(speed,sprinting,swimming,swing,dodge,hitTimer,deathBlend,phase,time,out){
+  out=out||{};
+  speed=clamp(isFinite(speed)?speed:0,0,1.6);
+  phase=isFinite(phase)?phase:0;time=isFinite(time)?time:0;
+  var death=clamp(isFinite(deathBlend)?deathBlend:0,0,1);
+  var swim=!!swimming&&death<0.5,moving=speed>0.06&&!swim&&death<0.5;
+  var sprint=!!sprinting&&moving,run=moving&&!sprint&&speed>1.15,walk=moving&&!run&&!sprint;
+  var stride=clamp(speed/(sprint?1.6:(run?1.35:0.9)),0,1);
+  var step=Math.sin(phase),bounce=Math.abs(Math.cos(phase));
+  var legAmp=walk?0.72:(run?0.98:(sprint?1.08:0));
+  var legL=step*legAmp*stride,legR=-legL,armL=-legL*0.82,armR=legR*0.78;
+  var legLz=Math.sin(phase+Math.PI/2)*0.035*stride,legRz=-legLz;
+  var armLz=-0.08,armRz=0.08,armLy=Math.sin(phase+0.5)*0.035*stride,armRy=-armLy;
+  var hipsX=moving?Math.sin(phase*2)*0.018*stride:Math.sin(time*0.7)*0.008;
+  var hipsY=0.98+(moving?bounce*0.045*stride:Math.sin(time*0.6)*0.012);
+  var hipsZ=moving?-0.035*stride:Math.sin(time*0.8)*0.012;
+  var torsoX=moving?(sprint?-0.16:(run?-0.13:-0.045)):Math.sin(time*1.1)*0.018;
+  var torsoY=1+Math.sin(time*2.1)*0.012;
+  var torsoZ=moving?step*0.035*stride:Math.sin(time*0.9)*0.009;
+  var headX=Math.sin(time*1.35)*0.025+(moving?-0.025:0);
+  var headY=Math.sin(time*0.72)*0.035;
+  var headZ=Math.sin(time*0.65)*0.018+(moving?-step*0.012*stride:0);
+  var packX=Math.sin(phase*2-0.5)*0.055*stride,packY=Math.sin(phase-0.4)*0.025*stride,packZ=Math.sin(phase)*0.035*stride;
+  var pouchX=Math.sin(phase*2-0.8)*0.075*stride,pouchZ=Math.sin(phase-0.6)*0.055*stride;
+  var scarfX=-0.35+Math.sin(time*5+phase)*0.08+stride*0.18,scarfZ=Math.sin(time*4+phase)*0.06;
+  var axeX=1.05+Math.sin(phase-0.3)*0.025*stride,axeZ=Math.sin(phase)*0.045*stride;
+  if(swim){
+    var swimPhase=phase*1.7;
+    legL=0.62+Math.sin(swimPhase)*0.22;legR=0.62+Math.sin(swimPhase+Math.PI)*0.22;
+    legLz=0.04;legRz=-0.04;
+    armL=-1.05+Math.sin(phase)*0.38;armR=-1.05+Math.sin(phase+Math.PI)*0.38;
+    armLz=-0.24;armRz=0.24;armLy=0;armRy=0;
+    hipsY=0.98+Math.sin(phase*2)*0.018;hipsZ=Math.sin(phase)*0.045;
+    torsoX=-0.16;torsoZ=Math.sin(phase)*0.025;
+  }
+  var swingWeight=clamp((isFinite(swing)?swing:0)/0.45,0,1)*(1-death);
+  var swingProgress=1-swingWeight,swingPulse=Math.sin(swingProgress*Math.PI)*swingWeight;
+  if(swingWeight>0){
+    var attackArm=-2.6+Math.sin(swingProgress*Math.PI)*-0.2+swingProgress*2.4;
+    armR=armR*(1-swingWeight)+attackArm*swingWeight;
+    armRz=armRz*(1-swingWeight)+(-0.18+Math.sin(swingProgress*Math.PI)*0.12)*swingWeight;
+    torsoX-=swingPulse*0.045;
+  }
+  var dodgeWeight=clamp((isFinite(dodge)?dodge:0)/0.34,0,1)*(1-death);
+  var dodgeProgress=1-dodgeWeight,dodgePulse=Math.sin(dodgeProgress*Math.PI);
+  var dodgePose=clamp(dodgePulse*0.78+dodgeWeight*0.12,0,1);
+  if(dodgePose>0){
+    armL=armL*(1-dodgePose)-0.72*dodgePose;armR=armR*(1-dodgePose)-0.86*dodgePose;
+    legL=legL*(1-dodgePose)-0.5*dodgePose;legR=legR*(1-dodgePose)+0.68*dodgePose;
+    torsoX=torsoX*(1-dodgePose)-0.24*dodgePose;hipsZ+=dodgePulse*0.12;
+  }
+  var hitProgress=clamp(1-(isFinite(hitTimer)?hitTimer:0)/0.28,0,1),hitPulse=Math.sin(hitProgress*Math.PI);
+  if(hitPulse>0){
+    armL=armL*(1-hitPulse)-0.52*hitPulse;armR=armR*(1-hitPulse)-0.58*hitPulse;
+    torsoX=torsoX*(1-hitPulse)+0.2*hitPulse;headX=headX*(1-hitPulse)-0.14*hitPulse;
+  }
+  legL=legL*(1-death)-0.72*death;legR=legR*(1-death)+0.48*death;
+  armL=armL*(1-death)-0.9*death;armR=armR*(1-death)-0.62*death;
+  hipsX=hipsX*(1-death)+0.82*death;hipsY=hipsY*(1-death)+0.58*death;hipsZ=hipsZ*(1-death)+0.28*death;
+  torsoX=torsoX*(1-death)+0.36*death;headX=headX*(1-death)-0.32*death;
+  packX=packX*(1-death)+0.16*death;packZ=packZ*(1-death)+0.1*death;
+  axeX=axeX*(1-death)+0.82*death;axeZ=axeZ*(1-death)+0.18*death;
+  out.legLx=legL;out.legLy=0;out.legLz=legLz;out.legRx=legR;out.legRy=0;out.legRz=legRz;
+  out.armLx=armL;out.armLy=armLy;out.armLz=armLz;out.armRx=armR;out.armRy=armRy;out.armRz=armRz;
+  out.hipsX=hipsX;out.hipsY=hipsY;out.hipsZ=hipsZ;out.torsoX=torsoX;out.torsoY=torsoY;out.torsoZ=torsoZ;
+  out.headX=headX;out.headY=headY;out.headZ=headZ;out.packX=packX;out.packY=packY;out.packZ=packZ;
+  out.pouchX=pouchX+swingPulse*0.12;out.pouchZ=pouchZ;out.scarfX=scarfX;out.scarfZ=scarfZ;
+  out.axeX=axeX+swingPulse*0.08;out.axeZ=axeZ;out.stride=stride;
+  out.mode=death>0.5?'death':(hitPulse>0.25?'hit':(dodgeWeight>0.2?'dodge':(swim?'swim':(swingWeight>0.2?'gather':(sprint?'sprint':(run?'run':(walk?'walk':'idle')))))));
+  return out;
+}
 function animPlayer(dt){
+  dt=clamp(isFinite(dt)?dt:0,0,0.05);
   player.g.position.set(P.x,P.y,P.z);
   var dy=P.face-player.g.rotation.y;dy=Math.atan2(Math.sin(dy),Math.cos(dy));
   player.g.rotation.y+=dy*Math.min(1,dt*12);
-  var moving=P.speed>0.06,run=P.speed>1.15,swimming=!!P.swimming;
-  P.walk+=dt*(swimming?7.5:(moving?(run?13:9)*Math.min(1.45,P.speed)+2:1.6));
-  var stride=moving?Math.min(1.25,P.speed):0;
-  var phase=P.walk,step=Math.sin(phase),bounce=Math.abs(Math.cos(phase));
-  var a=step*(run?0.98:0.72)*stride;
-  if(swimming){
-    player.legL.rotation.x=0.62+Math.sin(phase*1.7)*0.22;
-    player.legR.rotation.x=0.62+Math.sin(phase*1.7+Math.PI)*0.22;
-    player.legL.rotation.z=0.04;player.legR.rotation.z=-0.04;
-    player.armL.rotation.x=-1.05+Math.sin(phase)*0.38;player.armL.rotation.z=-0.24;
-    player.armR.rotation.x=-1.05+Math.sin(phase+Math.PI)*0.38;player.armR.rotation.z=0.24;
-  }else{
-    player.legL.rotation.x=a;player.legR.rotation.x=-a;
-    player.legL.rotation.z=Math.sin(phase+Math.PI/2)*0.035*stride;
-    player.legR.rotation.z=-Math.sin(phase+Math.PI/2)*0.035*stride;
-    player.armL.rotation.x=-a*0.82;player.armL.rotation.z=-0.08;
-    if(P.swing>0){
-      var k=1-P.swing/0.45;
-      player.armR.rotation.x=-2.6+Math.sin(k*Math.PI)*-0.2+k*2.4;
-      player.armR.rotation.z=-0.18+Math.sin(k*Math.PI)*0.12;
-    }else{player.armR.rotation.x=a*0.78;player.armR.rotation.z=0.08}
-  }
-  player.hips.position.y=1+(swimming?Math.sin(phase*2)*0.018:Math.sin(phase*2)*0.018*stride+bounce*0.045*stride);
-  player.hips.rotation.z=swimming?Math.sin(phase)*0.045:(moving?-0.035*stride:Math.sin(clock*0.8)*0.012);
-  player.torso.rotation.x=swimming?-0.16:(moving?(run?-0.13:-0.045):Math.sin(clock*1.1)*0.018);
-  player.head.rotation.x=Math.sin(clock*1.35)*0.025+(moving?-0.025:0);
-  player.head.rotation.y=Math.sin(clock*0.72)*0.035;
-  player.pack.rotation.x=Math.sin(phase*2-0.5)*0.055*stride;
-  player.pack.rotation.z=Math.sin(phase)*0.035*stride;
-  player.scarfTail.rotation.x=-0.35+Math.sin(clock*5+phase)*0.08+stride*0.18;
-  player.scarfTail.rotation.z=Math.sin(clock*4+phase)*0.06;
-  player.axe.rotation.z=Math.sin(phase)*0.045*stride;
-  // Secondary motion: breathing, torso counter-rotation, head balance and gear inertia.
-  var breath=Math.sin(clock*2.1);
-  player.torso.scale.y=1+breath*0.012;
-  player.torso.rotation.z=moving?Math.sin(phase)*0.035*stride:Math.sin(clock*0.9)*0.009;
-  player.hips.rotation.x=moving?Math.sin(phase*2)*0.018*stride:Math.sin(clock*0.7)*0.008;
-  player.head.rotation.z=Math.sin(clock*0.65)*0.018+(moving?-Math.sin(phase)*0.012*stride:0);
-  player.armL.rotation.y=Math.sin(phase+0.5)*0.035*stride;
-  player.armR.rotation.y=-Math.sin(phase+0.5)*0.035*stride;
-  player.pack.rotation.y=Math.sin(phase-0.4)*0.025*stride;
-  // Side pouch lags behind the pack; a short recoil follows tool swings.
-  player.pouch.rotation.x=Math.sin(phase*2-0.8)*0.075*stride+(P.swing>0?Math.sin((1-P.swing/0.45)*Math.PI)*0.12:0);
-  player.pouch.rotation.z=Math.sin(phase-0.6)*0.055*stride;
-  player.axe.rotation.x=1.05+Math.sin(phase-0.3)*0.025*stride+(P.swing>0?Math.sin((1-P.swing/0.45)*Math.PI)*0.08:0);
+  var moving=P.speed>0.06&&!P.swimming&&!dead,run=P.speed>1.15&&!P.sprinting;
+  P.walk+=dt*(P.swimming?7.5:(moving?(P.sprinting?15:(run?13:9)*Math.min(1.45,P.speed)+2):1.6));
+  playerAnimState.hitTimer=Math.max(0,playerAnimState.hitTimer-dt);
+  var deathTarget=dead?1:0;
+  playerAnimState.deathBlend+=(deathTarget-playerAnimState.deathBlend)*(1-Math.exp(-dt*5.5));
+  var pose=computePlayerAnimationPose(P.speed,P.sprinting,P.swimming,P.swing,P.dodge,playerAnimState.hitTimer,playerAnimState.deathBlend,P.walk,clock,playerPoseScratch);
+  playerAnimState.mode=pose.mode;
+  var alpha=1-Math.exp(-dt*16);
+  blendPlayerRotation(player.legL.rotation,pose.legLx,pose.legLy,pose.legLz,alpha);
+  blendPlayerRotation(player.legR.rotation,pose.legRx,pose.legRy,pose.legRz,alpha);
+  blendPlayerRotation(player.armL.rotation,pose.armLx,pose.armLy,pose.armLz,alpha);
+  blendPlayerRotation(player.armR.rotation,pose.armRx,pose.armRy,pose.armRz,alpha);
+  blendPlayerRotation(player.hips.rotation,pose.hipsX,0,pose.hipsZ,alpha);
+  player.hips.position.y+=(pose.hipsY-player.hips.position.y)*alpha;
+  blendPlayerRotation(player.torso.rotation,pose.torsoX,0,pose.torsoZ,alpha);
+  player.torso.scale.y+=(pose.torsoY-player.torso.scale.y)*alpha;
+  blendPlayerRotation(player.head.rotation,pose.headX,pose.headY,pose.headZ,alpha);
+  blendPlayerRotation(player.pack.rotation,pose.packX,pose.packY,pose.packZ,alpha);
+  blendPlayerRotation(player.pouch.rotation,pose.pouchX,0,pose.pouchZ,alpha);
+  blendPlayerRotation(player.scarfTail.rotation,pose.scarfX,0,pose.scarfZ,alpha);
+  blendPlayerRotation(player.axe.rotation,pose.axeX,0,pose.axeZ,alpha);
   playerLight.position.set(P.x,P.y+2.6,P.z);
 }
+if(window.__dbg){window.__dbg.player=player;window.__dbg.playerAnimState=playerAnimState;window.__dbg.animPlayer=animPlayer;}
+
 var fireOrder=[];
 function animFires(){
   var i;
@@ -5482,7 +5538,7 @@ function playerDamage(amount,label){
   if(dead||P.invulnerable>0||!isFinite(amount)||amount<=0)return;
   playSfx('damage');
   var wardMultiplier=companionWardTimer>0?1-clamp(companionWardReduction,0,0.6):1;
-  P.hp=clamp(P.hp-amount*difficultyScale()*armorDamageMultiplier(equippedArmor)*wardMultiplier,0,P.maxHp||100);
+  P.hp=clamp(P.hp-amount*difficultyScale()*armorDamageMultiplier(equippedArmor)*wardMultiplier,0,P.maxHp||100);playerAnimState.hitTimer=Math.max(playerAnimState.hitTimer,0.28);
   var flash=$('damageFlash');
   if(flash){flash.classList.remove('hit');void flash.offsetWidth;flash.classList.add('hit');}
   if(label)pop(P.x,P.y+2.1,P.z,label,'#ff9a91');

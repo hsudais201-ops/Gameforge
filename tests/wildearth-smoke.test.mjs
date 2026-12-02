@@ -2384,3 +2384,58 @@ test('player terrain steps reject steep upward ledges and preserve safe slopes a
   assert.equal(walkable(-1.8,0.2,1.25,0.62),true,'downhill movement should remain possible for falling and drop handling');
   assert.equal(walkable(NaN,1,1.25,0.62),false);
 });
+
+test('player animation poses cover idle, walk, run, sprint, swim, gather, dodge, hit, and death states', () => {
+  const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
+  const compute=new Function('clamp',extractGameFunction('computePlayerAnimationPose')+';return computePlayerAnimationPose;')(clamp);
+  const pose=(...args)=>compute(...args,{});
+  const idle=pose(0,false,false,0,0,0,0,0,1);
+  assert.equal(idle.mode,'idle');
+  assert.ok(idle.torsoY>1,'idle pose should retain subtle breathing');
+  const walk=pose(0.7,false,false,0,0,0,0,Math.PI/2,1);
+  assert.equal(walk.mode,'walk');
+  assert.ok(walk.legLx>0.2&&walk.legRx<0,'walk should use alternating legs');
+  const run=pose(1.3,false,false,0,0,0,0,Math.PI/2,1);
+  assert.equal(run.mode,'run');
+  const sprint=pose(1.6,true,false,0,0,0,0,Math.PI/2,1);
+  assert.equal(sprint.mode,'sprint');
+  assert.ok(Math.abs(sprint.legLx)>Math.abs(run.legLx),'sprint should use a stronger stride than running');
+  const swim=pose(0.45,false,true,0,0,0,0,Math.PI/2,1);
+  assert.equal(swim.mode,'swim');
+  assert.ok(swim.armLx<-0.5&&swim.legLx>0.3,'swimming should use a distinct paddle pose');
+  const gather=pose(0.7,false,false,0.3,0,0,0,Math.PI/2,1);
+  assert.equal(gather.mode,'gather');
+  assert.notEqual(gather.armRx,walk.armRx,'gathering should overlay the locomotion arm swing');
+  const dodge=pose(0.7,false,false,0,0.17,0,0,Math.PI/2,1);
+  assert.equal(dodge.mode,'dodge');
+  assert.ok(dodge.torsoX<walk.torsoX,'dodge should tuck and lean the body');
+  const hit=pose(0.7,false,false,0,0,0.14,0,Math.PI/2,1);
+  assert.equal(hit.mode,'hit');
+  assert.ok(hit.torsoX>walk.torsoX,'hit reaction should recoil the torso');
+  const death=pose(0,false,false,0,0,0,1,0,1);
+  assert.equal(death.mode,'death');
+  assert.ok(death.hipsY<0.7&&death.hipsX>0.7,'death pose should lower and fold the body');
+  const numeric=Object.keys(death).filter(key=>typeof death[key]==='number').map(key=>death[key]);
+  assert.ok(numeric.every(Number.isFinite),'all joint targets must remain finite');
+  assert.ok(numeric.every(value=>Math.abs(value)<4),'all joint targets must stay within safe angular/scale bounds');
+  const scratch={};
+  assert.equal(compute(0.5,false,false,0,0,0,0,0,0,scratch),scratch,'animation should support a reusable pose buffer');
+});
+
+test('player animation joint blending is bounded and interpolates without snapping', () => {
+  const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
+  const blend=new Function('clamp',extractGameFunction('blendPlayerRotation')+';return blendPlayerRotation;')(clamp);
+  const joint={x:0,y:0,z:0};
+  blend(joint,1,-1,0.5,0.25);
+  assert.deepEqual(joint,{x:0.25,y:-0.25,z:0.125});
+  blend(joint,1,-1,0.5,2);
+  assert.deepEqual(joint,{x:1,y:-1,z:0.5},'blend alpha must clamp rather than overshoot');
+});
+
+test('player animation state updates during the death countdown and uses one reusable pose buffer', () => {
+  assert.ok(gameScript.includes('var playerPoseScratch={}'));
+  assert.ok(gameScript.includes('computePlayerAnimationPose(P.speed,P.sprinting,P.swimming,P.swing,P.dodge,playerAnimState.hitTimer,playerAnimState.deathBlend,P.walk,clock,playerPoseScratch)'));
+  assert.match(gameScript,/if\(dead\)\{[^}]*animPlayer\(dt\);return;\}/);
+  assert.ok(gameScript.includes('playerAnimState.hitTimer=Math.max(playerAnimState.hitTimer,0.28)'));
+  assert.ok(gameScript.includes('window.__dbg.playerAnimState=playerAnimState'));
+});

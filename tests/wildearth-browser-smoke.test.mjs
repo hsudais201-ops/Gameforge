@@ -159,6 +159,41 @@ test('browser gameplay smoke: create, craft, persist workbench, save, return, re
     assert.ok(settledMotion.speed<0.03&&Math.hypot(settledMotion.vx,settledMotion.vz)<0.05,'released movement must settle to rest');
     console.log('[browser smoke] movement validated');
 
+    const animationStates = await page.evaluate(() => {
+      const debug = window.__dbg;
+      if (!debug?.player || !debug.animPlayer || !debug.playerAnimState) return null;
+      const p = debug.P, state = debug.playerAnimState;
+      const saved = {
+        speed:p.speed, sprinting:p.sprinting, swimming:p.swimming,
+        swing:p.swing, dodge:p.dodge, walk:p.walk,
+        hitTimer:state.hitTimer, deathBlend:state.deathBlend
+      };
+      const tick = count => { for (let i=0;i<count;i++) debug.animPlayer(1/60); };
+      try {
+        p.speed=0.7;p.sprinting=false;p.swimming=false;p.swing=0;p.dodge=0;state.hitTimer=0;state.deathBlend=0;tick(8);
+        const walk=state.mode;
+        p.speed=1.6;p.sprinting=true;tick(8);
+        const sprint=state.mode;
+        p.speed=0.45;p.sprinting=false;p.swimming=true;tick(8);
+        const swim=state.mode;
+        p.swimming=false;p.speed=0.7;p.swing=0.3;tick(8);
+        const gather=state.mode;
+        p.swing=0;p.dodge=0.17;tick(8);
+        const dodge=state.mode;
+        p.dodge=0;state.hitTimer=0.14;tick(3);
+        const hit=state.mode;
+        return {walk,sprint,swim,gather,dodge,hit};
+      } finally {
+        p.speed=saved.speed;p.sprinting=saved.sprinting;p.swimming=saved.swimming;
+        p.swing=saved.swing;p.dodge=saved.dodge;p.walk=saved.walk;
+        state.hitTimer=saved.hitTimer;state.deathBlend=saved.deathBlend;
+        debug.animPlayer(0.05);
+      }
+    });
+    assert.deepEqual(animationStates,{walk:'walk',sprint:'sprint',swim:'swim',gather:'gather',dodge:'dodge',hit:'hit'},
+      'the live player rig should transition through each implemented animation state');
+    console.log('[browser smoke] player animation states validated');
+
     const cameraCollision = await page.evaluate(() => {
       const debug = window.__dbg;
       const cam = debug.cam;
