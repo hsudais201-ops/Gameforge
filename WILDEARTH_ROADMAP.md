@@ -70,11 +70,12 @@ These foundations are not a claim that the game is finished. The remaining roadm
 
 - [x] Third-person player movement, camera-relative controls, sprint, dodge, swimming, and keyboard/touch/gamepad input.
 - [x] Character customization, presets, outfit slots, and animation preview foundation.
-- [ ] Tune acceleration, deceleration, turning, jump/fall response, slope handling, and ground contact.
+- [ ] Tune acceleration, deceleration, turning, slope handling, and ground contact.
+- [x] Add stamina-costed keyboard/touch/controller jump input with bounded vertical velocity, gravity, terminal fall speed, terrain-drop falling, stable terrain landing, water/cave cancellation, and blended jump/fall/landing poses.
 - [x] Add bounded ground acceleration/deceleration and slope-aware movement steps while preserving camera-relative input, sprint, dodge, swimming, and collision fallback.
 - [x] Make camera collision, terrain clipping, indoor framing, and target tracking reliable with a bounded terrain-sampled camera boom, nearby resource/building obstruction checks, a cached 10 Hz sweep with movement-triggered refresh for low-end devices, smoothed distance recovery, and cave-room wall/ceiling constraints.
 - [ ] Complete a consistent player animation set: idle, walk, run, sprint, jump, fall, land, swim, gather, interact, dodge, hit, death, and weapon attacks.
-- [x] Add smoothly blended, allocation-bounded poses for grounded idle/walk/run/sprint, swimming, gathering, dodge, hit reactions, and death/respawn; keep jump/fall/landing pending until vertical traversal exists.
+- [x] Add smoothly blended, allocation-bounded poses for grounded idle/walk/run/sprint, jump/fall/landing, swimming, gathering, dodge, hit reactions, and death/respawn.
 - [ ] Blend animation states smoothly and prevent foot sliding, snapping, and stuck poses.
 - [ ] Add readable weapon classes with distinct reach, speed, impact, stamina cost, and attack patterns.
 - [ ] Add deliberate combo windows, hit-stop/impact feedback, dodge timing, and clear enemy telegraphs.

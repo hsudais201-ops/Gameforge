@@ -2385,6 +2385,34 @@ test('player terrain steps reject steep upward ledges and preserve safe slopes a
   assert.equal(walkable(NaN,1,1.25,0.62),false);
 });
 
+test('player jump physics has bounded ascent, gravity, falling, and a stable terrain landing', () => {
+  const step = new Function('clamp', extractGameFunction('stepPlayerVertical') + ';return stepPlayerVertical;')((v,min,max)=>Math.max(min,Math.min(max,v)));
+  const mode = new Function(extractGameFunction('playerVerticalMode') + ';return playerVerticalMode;')();
+  const state={height:0,velocity:8.2,groundY:0,grounded:false,landTimer:0,landed:false};
+  let peak=0,fallSeen=false,landed=false;
+  for(let i=0;i<180;i++){step(state,0,1/60,20,18);peak=Math.max(peak,state.height);if(mode(state)==='fall')fallSeen=true;if(state.landed){landed=true;break;}}
+  assert.ok(peak>1.2&&peak<2.5,'jump height should be useful but bounded: '+peak);
+  assert.ok(fallSeen,'ascending jump must transition into falling');
+  assert.equal(landed,true,'descending player must land on terrain');
+  assert.equal(state.height,0);assert.equal(state.velocity,0);assert.equal(state.grounded,true);
+  assert.equal(mode(state),'land','landing should expose a short animation state');
+  step(state,0,0.1,20,18);assert.equal(mode(state),'grounded','landing state must clear');
+  const ledge={height:0,velocity:0,groundY:4,grounded:true,landTimer:0};
+  step(ledge,2,1/60,20,18);assert.equal(ledge.grounded,false,'terrain drop must cause falling');
+  assert.ok(ledge.height>1.9&&ledge.height<2.1,'terrain drop should preserve world height');
+  const fastFall={height:2,velocity:-40,groundY:0,grounded:false,landTimer:0};
+  step(fastFall,0,0.05,20,18);assert.ok(fastFall.velocity>=-18,'terminal fall speed must be bounded');
+  const paused={height:1,velocity:2,groundY:0,grounded:false,landTimer:0};
+  step(paused,0,0,20,18);assert.equal(paused.height,1);assert.equal(paused.velocity,2);
+  const invalid={height:NaN,velocity:Infinity,groundY:NaN,grounded:false,landTimer:0};
+  step(invalid,NaN,0.05,20,18);assert.ok(Number.isFinite(invalid.height)&&Number.isFinite(invalid.velocity));
+});
+test('jump input is available on keyboard, touch, and controller and is disabled while swimming or in caves', () => {
+  assert.match(html,/id="bJump"/);assert.ok(gameScript.includes("e.code==='KeyJ'"));
+  assert.ok(gameScript.includes("bindBtn('bJump',startPlayerJump)"));assert.ok(gameScript.includes('current[7]&&!gamepadButtons[7]'));
+  assert.match(gameScript,/function startPlayerJump\(\)\{[\s\S]*?P\.swimming\|\|caveMode[\s\S]*?playerVertical\.grounded[\s\S]*?P\.stamina<8/);
+  assert.ok(gameScript.includes('resetPlayerVertical()'));
+});
 test('player animation poses cover idle, walk, run, sprint, swim, gather, dodge, hit, and death states', () => {
   const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
   const compute=new Function('clamp',extractGameFunction('computePlayerAnimationPose')+';return computePlayerAnimationPose;')(clamp);
@@ -2412,6 +2440,12 @@ test('player animation poses cover idle, walk, run, sprint, swim, gather, dodge,
   const hit=pose(0.7,false,false,0,0,0.14,0,Math.PI/2,1);
   assert.equal(hit.mode,'hit');
   assert.ok(hit.torsoX>walk.torsoX,'hit reaction should recoil the torso');
+  const jump=compute(0,false,false,0,0,0,0,0,1,{},'jump');
+  const fall=compute(0,false,false,0,0,0,0,0,1,{},'fall');
+  const land=compute(0,false,false,0,0,0,0,0,1,{},'land');
+  assert.equal(jump.mode,'jump');assert.ok(jump.armLx<-1&&jump.legLx<0);
+  assert.equal(fall.mode,'fall');assert.ok(fall.armLx<-1);
+  assert.equal(land.mode,'land');assert.ok(land.hipsY<0.9);
   const death=pose(0,false,false,0,0,0,1,0,1);
   assert.equal(death.mode,'death');
   assert.ok(death.hipsY<0.7&&death.hipsX>0.7,'death pose should lower and fold the body');

@@ -159,6 +159,26 @@ test('browser gameplay smoke: create, craft, persist workbench, save, return, re
     assert.ok(settledMotion.speed<0.03&&Math.hypot(settledMotion.vx,settledMotion.vz)<0.05,'released movement must settle to rest');
     console.log('[browser smoke] movement validated');
 
+    await page.keyboard.press('j');
+    await page.waitForFunction(() => window.__dbg?.vertical?.height > 0.45 &&
+      window.__dbg.getVerticalMode() === 'jump', null, { polling:50, timeout:8_000 });
+    const jumpPeak = await page.evaluate(() => ({
+      height:window.__dbg.vertical.height,stamina:window.__dbg.P.stamina,mode:window.__dbg.getVerticalMode()
+    }));
+    assert.ok(jumpPeak.height>0.45&&jumpPeak.height<3.2,'jump should produce bounded airborne height');
+    assert.ok(jumpPeak.stamina<100,'jump should consume stamina');
+    await page.waitForFunction(() => window.__dbg?.vertical?.landed === true ||
+      (window.__dbg?.vertical?.grounded && window.__dbg.vertical.landTimer > 0),
+    null, { polling:50, timeout:8_000 });
+    const landing = await page.evaluate(() => ({
+      height:window.__dbg.vertical.height,velocity:window.__dbg.vertical.velocity,mode:window.__dbg.getVerticalMode()
+    }));
+    assert.equal(landing.height,0);assert.equal(landing.velocity,0);assert.equal(landing.mode,'land');
+    await page.waitForFunction(() => window.__dbg.getVerticalMode() === 'grounded',
+      null, { polling:50, timeout:3_000 });
+    await assertHealthy('jump and landing');
+    console.log('[browser smoke] jump and landing validated');
+
     const animationStates = await page.evaluate(() => {
       const debug = window.__dbg;
       if (!debug?.player || !debug.animPlayer || !debug.playerAnimState) return null;
