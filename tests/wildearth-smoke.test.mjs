@@ -2396,7 +2396,7 @@ test('player jump physics has bounded ascent, gravity, falling, and a stable ter
   assert.equal(landed,true,'descending player must land on terrain');
   assert.equal(state.height,0);assert.equal(state.velocity,0);assert.equal(state.grounded,true);
   assert.equal(mode(state),'land','landing should expose a short animation state');
-  step(state,0,0.1,20,18);assert.equal(mode(state),'grounded','landing state must clear');
+  step(state,0,0.05,20,18);step(state,0,0.05,20,18);assert.equal(mode(state),'grounded','landing state must clear');
   const ledge={height:0,velocity:0,groundY:4,grounded:true,landTimer:0};
   step(ledge,2,1/60,20,18);assert.equal(ledge.grounded,false,'terrain drop must cause falling');
   assert.ok(ledge.height>1.9&&ledge.height<2.1,'terrain drop should preserve world height');
@@ -2468,7 +2468,7 @@ test('player animation joint blending is bounded and interpolates without snappi
 
 test('player animation state updates during the death countdown and uses one reusable pose buffer', () => {
   assert.ok(gameScript.includes('var playerPoseScratch={}'));
-  assert.ok(gameScript.includes('computePlayerAnimationPose(P.speed,P.sprinting,P.swimming,P.swing,P.dodge,playerAnimState.hitTimer,playerAnimState.deathBlend,P.walk,clock,playerPoseScratch)'));
+  assert.ok(gameScript.includes('computePlayerAnimationPose(P.speed,P.sprinting,P.swimming,P.swing,P.dodge,playerAnimState.hitTimer,playerAnimState.deathBlend,P.walk,clock,playerPoseScratch,playerVerticalMode(playerVertical))'));
   assert.match(gameScript,/if\(dead\)\{[^}]*animPlayer\(dt\);return;\}/);
   assert.ok(gameScript.includes('playerAnimState.hitTimer=Math.max(playerAnimState.hitTimer,0.28)'));
   assert.ok(gameScript.includes('window.__dbg.playerAnimState=playerAnimState'));
