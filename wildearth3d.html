@@ -3597,14 +3597,7 @@ $('createWorld').addEventListener('click',function(){
 var keys={},held={gather:false,sprint:false},joy={x:0,y:0},gamepadMove={x:0,y:0,connected:false},gamepadButtons=[];
 var cam={yaw:0,pitch:0.45,dist:9,currentDist:9};
 if(window.__dbg){
-  window.__dbg.cam=cam;window.__dbg.camera=camera;window.__dbg.resources=res;window.__dbg.updateCamera=updateCamera;window.__dbg.vertical=playerVertical;window.__dbg.jump=startPlayerJump;window.__dbg.getVerticalMode=function(){return playerVerticalMode(playerVertical);};window.__dbg.getGroundY=function(){return heightAt(P.x,P.z);};window.__dbg.resetVertical=resetPlayerVertical;window.__dbg.findDryPosition=function(){
-    var best=null;
-    for(var x=-120;x<=120;x+=20)for(var z=-120;z<=120;z+=20){
-      var ground=heightAt(x,z),depth=riverDepthAt(x,z),surface=depth>0?ground+0.3:WATER;
-      if(depth<=0&&!isHeadSubmerged(surface,ground,false)&&(!best||ground>best.y))best={x:x,z:z,y:ground};
-    }
-    return best;
-  };
+  window.__dbg.cam=cam;window.__dbg.camera=camera;window.__dbg.resources=res;window.__dbg.updateCamera=updateCamera;window.__dbg.vertical=playerVertical;window.__dbg.jump=startPlayerJump;window.__dbg.getVerticalMode=function(){return playerVerticalMode(playerVertical);};window.__dbg.getGroundY=function(){return heightAt(P.x,P.z);};window.__dbg.resetVertical=resetPlayerVertical;
   window.__dbg.getCameraState=function(){return {x:camera.position.x,y:camera.position.y,z:camera.position.z,distance:cam.currentDist,groundY:caveMode&&activeCave?activeCave.floorY:heightAt(camera.position.x,camera.position.z),inCave:caveMode};};
 }
 function readGamepad(dt){

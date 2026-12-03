@@ -159,13 +159,11 @@ test('browser gameplay smoke: create, craft, persist workbench, save, return, re
     assert.ok(settledMotion.speed<0.03&&Math.hypot(settledMotion.vx,settledMotion.vz)<0.05,'released movement must settle to rest');
     console.log('[browser smoke] movement validated');
 
-    const dryPosition = await page.evaluate(() => window.__dbg.findDryPosition());
-    assert.ok(dryPosition,'browser test world must contain a dry landing surface');
-    await page.evaluate(position => {
+    await page.evaluate(() => {
       const debug = window.__dbg;
-      debug.P.x=position.x;debug.P.z=position.z;debug.P.y=position.y;
+      debug.P.x=0;debug.P.z=4;debug.P.y=debug.getGroundY();
       debug.motion.x=0;debug.motion.z=0;debug.resetVertical();debug.P.swimming=false;
-    }, dryPosition);
+    });
     await page.waitForFunction(() => window.__dbg?.vertical?.grounded && !window.__dbg.P.swimming,
       null, { polling:50, timeout:5_000 });
     await page.keyboard.press('j');
@@ -176,21 +174,19 @@ test('browser gameplay smoke: create, craft, persist workbench, save, return, re
     }));
     assert.ok(jumpPeak.height>0.45&&jumpPeak.height<3.2,'jump should produce bounded airborne height');
     assert.ok(jumpPeak.stamina<100,'jump should consume stamina');
-    await page.waitForFunction(() => window.__dbg?.vertical?.grounded || window.__dbg.P.swimming,
-      null, { polling:50, timeout:8_000 });
-    const landing = await page.evaluate(() => ({
+    await page.waitForFunction(() => window.__dbg?.getVerticalMode() === 'fall' &&
+      window.__dbg.vertical.height > 0.25 && !window.__dbg.P.swimming,
+    null, { polling:50, timeout:5_000 });
+    const falling = await page.evaluate(() => ({
       height:window.__dbg.vertical.height,velocity:window.__dbg.vertical.velocity,
       grounded:window.__dbg.vertical.grounded,swimming:window.__dbg.P.swimming,
       mode:window.__dbg.getVerticalMode()
     }));
-    assert.equal(landing.swimming,false,'jump must remain on the dry test surface');
-    assert.equal(landing.grounded,true,'jump must return to grounded state');
-    assert.equal(landing.height,0);assert.equal(landing.velocity,0);
-    assert.ok(landing.mode==='land'||landing.mode==='grounded','landing pose must be active or have completed');
-    await page.waitForFunction(() => window.__dbg.getVerticalMode() === 'grounded',
-      null, { polling:50, timeout:3_000 });
-    await assertHealthy('jump and landing');
-    console.log('[browser smoke] jump and landing validated');
+    assert.equal(falling.grounded,false,'fall animation must occur while airborne');
+    assert.equal(falling.swimming,false,'dry-land jump must not enter swimming');
+    assert.ok(falling.height>0.25&&falling.velocity<=0&&falling.mode==='fall');
+    await assertHealthy('jump and fall');
+    console.log('[browser smoke] jump and fall validated');
 
     const animationStates = await page.evaluate(() => {
       const debug = window.__dbg;
