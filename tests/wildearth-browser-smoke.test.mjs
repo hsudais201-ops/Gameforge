@@ -159,11 +159,11 @@ test('browser gameplay smoke: create, craft, persist workbench, save, return, re
     assert.ok(settledMotion.speed<0.03&&Math.hypot(settledMotion.vx,settledMotion.vz)<0.05,'released movement must settle to rest');
     console.log('[browser smoke] movement validated');
 
-    await page.evaluate(() => {
+    await page.evaluate(position => {
       const debug = window.__dbg;
-      debug.P.x=0;debug.P.z=4;debug.P.y=debug.getGroundY();
-      debug.motion.x=0;debug.motion.z=0;debug.resetVertical();debug.P.swimming=false;
-    });
+      debug.P.x=position.x;debug.P.z=position.z;debug.P.y=debug.getGroundY();
+      debug.motion.x=0;debug.motion.z=0;debug.resetVertical();
+    }, startPosition);
     await page.waitForFunction(() => window.__dbg?.vertical?.grounded && !window.__dbg.P.swimming,
       null, { polling:50, timeout:5_000 });
     await page.keyboard.press('j');
