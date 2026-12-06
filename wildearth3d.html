@@ -3597,7 +3597,16 @@ $('createWorld').addEventListener('click',function(){
 var keys={},held={gather:false,sprint:false},joy={x:0,y:0},gamepadMove={x:0,y:0,connected:false},gamepadButtons=[];
 var cam={yaw:0,pitch:0.45,dist:9,currentDist:9};
 if(window.__dbg){
-  window.__dbg.cam=cam;window.__dbg.camera=camera;window.__dbg.resources=res;window.__dbg.updateCamera=updateCamera;window.__dbg.vertical=playerVertical;window.__dbg.jump=startPlayerJump;window.__dbg.getVerticalMode=function(){return playerVerticalMode(playerVertical);};window.__dbg.getGroundY=function(){return heightAt(P.x,P.z);};window.__dbg.resetVertical=resetPlayerVertical;
+  window.__dbg.cam=cam;window.__dbg.camera=camera;window.__dbg.resources=res;window.__dbg.updateCamera=updateCamera;window.__dbg.vertical=playerVertical;window.__dbg.jump=startPlayerJump;window.__dbg.getVerticalMode=function(){return playerVerticalMode(playerVertical);};window.__dbg.getGroundY=function(){return heightAt(P.x,P.z);};window.__dbg.findDryGroundPosition=function(originX,originZ){
+    if(caveMode||!Number.isFinite(originX)||!Number.isFinite(originZ))return null;
+    for(var radius=0;radius<=24;radius+=3){
+      for(var angle=0;angle<Math.PI*2;angle+=Math.PI/4){
+        var x=originX+Math.cos(angle)*radius,z=originZ+Math.sin(angle)*radius,y=heightAt(x,z),depth=riverDepthAt(x,z),surface=depth>0?y+0.3:WATER;
+        if(!isHeadSubmerged(surface,y,false))return {x:x,z:z,y:y,waterColumn:Math.max(0,surface-y)};
+      }
+    }
+    return null;
+  };window.__dbg.resetVertical=resetPlayerVertical;
   window.__dbg.getCameraState=function(){return {x:camera.position.x,y:camera.position.y,z:camera.position.z,distance:cam.currentDist,groundY:caveMode&&activeCave?activeCave.floorY:heightAt(camera.position.x,camera.position.z),inCave:caveMode};};
 }
 function readGamepad(dt){
