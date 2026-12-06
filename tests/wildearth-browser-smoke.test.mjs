@@ -159,13 +159,25 @@ test('browser gameplay smoke: create, craft, persist workbench, save, return, re
     assert.ok(settledMotion.speed<0.03&&Math.hypot(settledMotion.vx,settledMotion.vz)<0.05,'released movement must settle to rest');
     console.log('[browser smoke] movement validated');
 
-    await page.evaluate(position => {
+    const dryStart = await page.evaluate(position => {
       const debug = window.__dbg;
-      debug.P.x=position.x;debug.P.z=position.z;debug.P.y=debug.getGroundY();
+      const safe = debug.findDryGroundPosition(position.x,position.z);
+      if(!safe)return null;
+      debug.P.x=safe.x;debug.P.z=safe.z;debug.P.y=safe.y;
       debug.motion.x=0;debug.motion.z=0;debug.resetVertical();
+      return safe;
     }, startPosition);
-    await page.waitForFunction(() => window.__dbg?.vertical?.grounded && !window.__dbg.P.swimming,
-      null, { polling:50, timeout:5_000 });
+    assert.ok(dryStart,'browser jump test must find a verified non-submerged terrain position');
+    await page.waitForFunction(() => window.__dbg?.vertical?.grounded &&
+      !window.__dbg.P.swimming && window.__dbg.getVerticalMode()==='grounded',
+      null, { polling:50, timeout:10_000 });
+    const groundedStart = await page.evaluate(() => ({
+      x:window.__dbg.P.x,z:window.__dbg.P.z,y:window.__dbg.P.y,
+      swimming:window.__dbg.P.swimming,grounded:window.__dbg.vertical.grounded,
+      mode:window.__dbg.getVerticalMode()
+    }));
+    assert.equal(groundedStart.swimming,false,'selected jump position must remain out of deep water');
+    assert.equal(groundedStart.grounded,true,'player must be grounded before jumping');
     await page.keyboard.press('j');
     await page.waitForFunction(() => window.__dbg?.vertical?.height > 0.45 &&
       window.__dbg.getVerticalMode() === 'jump', null, { polling:50, timeout:8_000 });
