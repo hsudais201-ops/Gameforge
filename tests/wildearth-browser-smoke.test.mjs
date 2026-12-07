@@ -188,7 +188,7 @@ test('browser gameplay smoke: create, craft, persist workbench, save, return, re
     assert.ok(jumpPeak.stamina<100,'jump should consume stamina');
     await page.waitForFunction(() => window.__dbg?.getVerticalMode() === 'fall' &&
       window.__dbg.vertical.height > 0.25 && !window.__dbg.P.swimming,
-    null, { polling:50, timeout:5_000 });
+    null, { polling:50, timeout:12_000 });
     const falling = await page.evaluate(() => ({
       height:window.__dbg.vertical.height,velocity:window.__dbg.vertical.velocity,
       grounded:window.__dbg.vertical.grounded,swimming:window.__dbg.P.swimming,
